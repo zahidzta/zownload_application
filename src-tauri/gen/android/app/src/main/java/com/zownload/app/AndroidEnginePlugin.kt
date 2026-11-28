@@ -4,7 +4,11 @@
 package com.zownload.app
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.util.Log
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -97,6 +101,18 @@ class AndroidForegroundProgressArgs {
     var percent: Int = 0
     var indeterminate: Boolean = true
 }
+
+@InvokeArg
+class AndroidOpenExternalUrlArgs {
+    lateinit var url: String
+}
+
+private val ANDROID_RELEASE_APK_URL = Regex(
+    """^https://github\.com/zahidzta/zownload_application/releases/download/app-v(\d+\.\d+\.\d+)/Zownload_\1_arm64-v8a\.apk$""",
+)
+
+internal fun isAllowedAndroidReleaseApkUrl(rawUrl: String): Boolean =
+    ANDROID_RELEASE_APK_URL.matches(rawUrl)
 
 @TauriPlugin
 class AndroidEnginePlugin(private val activity: Activity) : Plugin(activity) {
@@ -379,6 +395,38 @@ class AndroidEnginePlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun update(invoke: Invoke) = runOnWorker(invoke) { adapter.update() }
+
+    @Command
+    fun openExternalUrl(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(AndroidOpenExternalUrlArgs::class.java)
+        } catch (error: Exception) {
+            invoke.resolve(failure(error))
+            return
+        }
+        val targetUrl = args.url.trim()
+        if (!isAllowedAndroidReleaseApkUrl(targetUrl)) {
+            invoke.resolve(
+                failure(EngineBridgeException("invalid_url", "URL is outside the allowed Android release APK asset")),
+            )
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            Log.i("Zownload5C", "OPEN_EXTERNAL_URL url=$targetUrl")
+            activity.startActivity(intent)
+            invoke.resolve(success(JSONObject().put("opened", true)))
+        } catch (error: ActivityNotFoundException) {
+            invoke.resolve(
+                failure(EngineBridgeException("unknown", "No browser is available to open the APK download link")),
+            )
+        } catch (error: Exception) {
+            invoke.resolve(failure(error))
+        }
+    }
 
     private fun requestJson(request: AndroidDownloadRequestArgs): JSONObject {
         val quality = JSONObject().put("type", request.quality.type)

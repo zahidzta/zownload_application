@@ -670,12 +670,12 @@ pub fn engine_update() -> CommandResult<EngineUpdateInfo> {
     ))
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
 fn app_update_error(reason: String) -> AppError {
     AppError::new(ErrorCode::Unknown, Some(reason))
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
 #[tauri::command]
 pub async fn app_update_check(app: AppHandle) -> CommandResult<AppUpdateInfo> {
     crate::app_update::check_daily(&app)
@@ -683,7 +683,7 @@ pub async fn app_update_check(app: AppHandle) -> CommandResult<AppUpdateInfo> {
         .map_err(app_update_error)
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
 #[tauri::command]
 pub async fn app_update_install(app: AppHandle) -> CommandResult<()> {
     crate::app_update::install_available(&app)
@@ -691,35 +691,19 @@ pub async fn app_update_install(app: AppHandle) -> CommandResult<()> {
         .map_err(app_update_error)
 }
 
-#[cfg(target_os = "linux")]
-#[tauri::command]
-pub async fn app_update_check(app: AppHandle) -> CommandResult<AppUpdateInfo> {
-    crate::app_update::check_daily(&app)
-        .await
-        .map_err(app_update_error)
-}
-
-#[cfg(target_os = "linux")]
-#[tauri::command]
-pub async fn app_update_install(app: AppHandle) -> CommandResult<()> {
-    crate::app_update::install_available(&app)
-        .await
-        .map_err(app_update_error)
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android")))]
 #[tauri::command]
 pub fn app_update_check() -> CommandResult<AppUpdateInfo> {
     Err(deferred(
-        "app updates are currently supported on Windows only",
+        "app updates are currently supported on Windows, Linux, and Android only",
     ))
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android")))]
 #[tauri::command]
 pub fn app_update_install() -> CommandResult<()> {
     Err(deferred(
-        "app updates are currently supported on Windows only",
+        "app updates are currently supported on Windows, Linux, and Android only",
     ))
 }
 

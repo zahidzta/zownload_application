@@ -109,3 +109,31 @@ test('opening a direct package link keeps the app update available until the app
   await waitFor(() => expect(screen.getByRole('status').textContent).toContain('0.0.1 → 0.0.2'))
   expect(screen.getByRole('button', { name: 'Update Zownload' })).toBeTruthy()
 })
+
+test('Android app updates render Download new APK in en and es and open the link without hiding the notice', async () => {
+  const userAgent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Linux; Android 10)')
+  try {
+    const transport = createSimulatorTransport({
+      appUpdateAvailable: true,
+      appUpdateVersion: '0.0.9',
+      appUpdateInstallOpensLink: true,
+    })
+    const callSpy = vi.spyOn(transport, 'call')
+    const store = createDownloadFlowStore(transport)
+    const view = render(<AppView locale="en" page="settings" flowStore={store}
+      onBack={() => {}} onOpenSettings={() => {}} onToggleLocale={() => {}} />)
+    const user = userEvent.setup()
+    const androidButton = await screen.findByRole('button', { name: 'Download new APK' })
+    expect(screen.queryByRole('button', { name: 'Update Zownload' })).toBeNull()
+    await user.click(androidButton)
+    await waitFor(() => expect(callSpy).toHaveBeenCalledWith('app_update_install', {}))
+    expect(screen.getByRole('status').textContent).toContain('0.0.1 → 0.0.9')
+    expect(screen.getByRole('button', { name: 'Download new APK' })).toBeTruthy()
+
+    view.rerender(<AppView locale="es" page="settings" flowStore={store}
+      onBack={() => {}} onOpenSettings={() => {}} onToggleLocale={() => {}} />)
+    expect(screen.getByRole('button', { name: 'Descargar nuevo APK' })).toBeTruthy()
+  } finally {
+    userAgent.mockRestore()
+  }
+})

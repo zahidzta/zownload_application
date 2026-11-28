@@ -97,6 +97,11 @@ struct RegisterLifecycleArgs {
     on_signal: Channel<LifecycleSignal>,
 }
 
+#[derive(Serialize)]
+struct OpenExternalUrlArgs<'a> {
+    url: &'a str,
+}
+
 impl<R: Runtime> AndroidEngine<R> {
     fn call<T: DeserializeOwned, A: Serialize>(
         &self,
@@ -123,6 +128,11 @@ impl<R: Runtime> AndroidEngine<R> {
             "registerLifecycleChannel",
             RegisterLifecycleArgs { on_signal: channel },
         )?;
+        Ok(())
+    }
+
+    pub(crate) fn open_external_url(&self, url: &str) -> Result<(), AppError> {
+        let _: serde_json::Value = self.call("openExternalUrl", OpenExternalUrlArgs { url })?;
         Ok(())
     }
 }

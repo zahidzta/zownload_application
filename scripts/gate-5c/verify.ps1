@@ -3,7 +3,7 @@
 
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('release-apk')]
+    [ValidateSet('release-apk', 'app-update')]
     [string]$Case
 )
 
@@ -259,4 +259,60 @@ if ($Case -eq 'release-apk') {
     Write-Output "Size (bytes): $apkBytes"
     Write-Output "APK SHA-256: $apkSha256"
     Write-Output "Signer cert SHA-256: $($releaseConfig.signing.certSha256)"
+}
+elseif ($Case -eq 'app-update') {
+    $gradle = Join-Path $androidProject 'gradlew.bat'
+    function Invoke-LoggedStep {
+        param([string]$Name, [string]$Exe, [string[]]$Arguments)
+        $log = Join-Path $logDir "5c-03-$Name.log"
+        $prev = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        & $Exe @Arguments 2>&1 | Out-File -LiteralPath $log -Encoding utf8
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = $prev
+        if ($code -ne 0) {
+            Get-Content -LiteralPath $log -Tail 50
+            throw "$Name failed with exit code $code. Full log: $log"
+        }
+        Get-Content -LiteralPath $log -Tail 8
+    }
+
+    Push-Location $root
+    try {
+        Invoke-LoggedStep -Name 'contracts' -Exe 'npm.cmd' -Arguments @('run', 'check:contracts')
+        Invoke-LoggedStep -Name 'build' -Exe 'npm.cmd' -Arguments @('run', 'build')
+        Invoke-LoggedStep -Name 'ui-tests' -Exe 'npm.cmd' -Arguments @('run', 'test:ui')
+        Invoke-LoggedStep -Name 'cargo-fmt' -Exe 'cargo' -Arguments @('fmt', '--check', '--manifest-path', 'src-tauri/Cargo.toml')
+
+        $hasWinResources = Test-Path -LiteralPath (Join-Path $root 'src-tauri\resources\windows-engine\yt-dlp.exe') -PathType Leaf
+        $hadTauriConfig = Test-Path Env:TAURI_CONFIG
+        $prevTauriConfig = $env:TAURI_CONFIG
+        if (-not $hasWinResources) {
+            $env:TAURI_CONFIG = '{"bundle":{"resources":null}}'
+        }
+        try {
+            Invoke-LoggedStep -Name 'cargo-test' -Exe 'cargo' -Arguments @('test', '--manifest-path', 'src-tauri/Cargo.toml')
+        }
+        finally {
+            if (-not $hasWinResources) {
+                if ($hadTauriConfig) { $env:TAURI_CONFIG = $prevTauriConfig } else { Remove-Item Env:TAURI_CONFIG -ErrorAction SilentlyContinue }
+            }
+        }
+
+        $ndkPrebuilt = if ($env:OS -eq 'Windows_NT') { 'windows-x86_64' } else { 'linux-x86_64' }
+        $clangSuffix = if ($env:OS -eq 'Windows_NT') { '.cmd' } else { '' }
+        $arSuffix = if ($env:OS -eq 'Windows_NT') { '.exe' } else { '' }
+        $ndkBin = Join-Path $env:NDK_HOME "toolchains\llvm\prebuilt\$ndkPrebuilt\bin"
+        $env:CC_aarch64_linux_android = Join-Path $ndkBin "aarch64-linux-android24-clang$clangSuffix"
+        $env:CXX_aarch64_linux_android = Join-Path $ndkBin "aarch64-linux-android24-clang++$clangSuffix"
+        $env:AR_aarch64_linux_android = Join-Path $ndkBin "llvm-ar$arSuffix"
+        $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = $env:CC_aarch64_linux_android
+
+        Invoke-LoggedStep -Name 'android-rust-check' -Exe 'cargo' -Arguments @('check', '--manifest-path', 'src-tauri/Cargo.toml', '--target', 'aarch64-linux-android')
+        Invoke-LoggedStep -Name 'kotlin-unit' -Exe $gradle -Arguments @('--no-daemon', '--project-dir', $androidProject, ':app:testArmDebugUnitTest')
+    }
+    finally {
+        Pop-Location
+    }
+    Write-Output 'PASS: Gate 5C V2 Android app-update checks passed.'
 }

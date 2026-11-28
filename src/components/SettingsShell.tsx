@@ -136,9 +136,13 @@ export function SettingsShell({ locale, onBack, onChangeLanguage, flowStore,
                   : t(locale, 'settings.appUpToDate')}
               {appUpdateInfo.latest ? ` ${appUpdateInfo.current} → ${appUpdateInfo.latest}` : ''}
             </p>}
-            {appUpdateError && <p role="alert" className="text-small text-danger">{t(locale, 'settings.appUpdateFailed')}</p>}
+            {appUpdateError && <p role="alert" className="text-small text-danger">
+              {t(locale, isAndroid ? 'settings.appUpdateOpenFailed' : 'settings.appUpdateFailed')}
+            </p>}
             {appUpdateInfo?.updateAvailable && <Button
-              label={appUpdateBusy ? t(locale, 'settings.appUpdateInstalling') : t(locale, 'settings.updateApp')}
+              label={appUpdateBusy
+                ? t(locale, isAndroid ? 'settings.openingApkLink' : 'settings.appUpdateInstalling')
+                : t(locale, isAndroid ? 'settings.downloadNewApk' : 'settings.updateApp')}
               disabled={appUpdateBusy} onClick={() => { void flowStore.getState().installAppUpdate() }} className={actionClass} />}
           </section>
           <section aria-labelledby="settings-developer-heading" className="space-y-compact border-t border-border pt-section">

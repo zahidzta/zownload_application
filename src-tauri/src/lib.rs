@@ -13,7 +13,7 @@ pub mod android_spike;
 #[path = "engine/android_zip.rs"]
 #[allow(dead_code)]
 pub(crate) mod android_zip;
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
 pub mod app_update;
 mod commands;
 pub mod contract;
