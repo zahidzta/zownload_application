@@ -17,7 +17,10 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.atomic.AtomicReference
 
 @InvokeArg
@@ -107,12 +110,27 @@ class AndroidOpenExternalUrlArgs {
     lateinit var url: String
 }
 
+@InvokeArg
+class AndroidFetchReleaseArgs {
+    var url: String? = null
+}
+
+private const val OFFICIAL_RELEASES_API_URL =
+    "https://api.github.com/repos/zahidzta/zownload_application/releases/latest"
+
+private val ANDROID_DEBUG_LOOPBACK_API_URL = Regex(
+    """^http://(127\.0\.0\.1|localhost):\d+/.*$""",
+)
+
 private val ANDROID_RELEASE_APK_URL = Regex(
     """^https://github\.com/zahidzta/zownload_application/releases/download/app-v(\d+\.\d+\.\d+)/Zownload_\1_arm64-v8a\.apk$""",
 )
 
 internal fun isAllowedAndroidReleaseApkUrl(rawUrl: String): Boolean =
     ANDROID_RELEASE_APK_URL.matches(rawUrl)
+
+internal fun isAllowedAndroidReleasesApiUrl(rawUrl: String, isDebug: Boolean): Boolean =
+    rawUrl == OFFICIAL_RELEASES_API_URL || (isDebug && ANDROID_DEBUG_LOOPBACK_API_URL.matches(rawUrl))
 
 @TauriPlugin
 class AndroidEnginePlugin(private val activity: Activity) : Plugin(activity) {
@@ -395,6 +413,61 @@ class AndroidEnginePlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun update(invoke: Invoke) = runOnWorker(invoke) { adapter.update() }
+
+    @Command
+    fun fetchLatestAppRelease(invoke: Invoke) {
+        val args = try {
+            invoke.parseArgs(AndroidFetchReleaseArgs::class.java)
+        } catch (error: Exception) {
+            invoke.resolve(failure(error))
+            return
+        }
+        val targetUrl = args.url?.trim()?.takeIf { it.isNotEmpty() } ?: OFFICIAL_RELEASES_API_URL
+        if (!isAllowedAndroidReleasesApiUrl(targetUrl, BuildConfig.DEBUG)) {
+            invoke.resolve(
+                failure(EngineBridgeException("invalid_url", "URL is outside the allowed GitHub Releases API")),
+            )
+            return
+        }
+        runOnWorker(invoke) {
+            val maxBytes = 512 * 1024
+            val connection = (URL(targetUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                instanceFollowRedirects = true
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "Zownload app updater")
+            }
+            try {
+                val status = connection.responseCode
+                if (status != HttpURLConnection.HTTP_OK) {
+                    throw EngineBridgeException("unknown", "GitHub release check returned HTTP $status")
+                }
+                val contentLength = connection.contentLengthLong
+                if (contentLength > maxBytes) {
+                    throw EngineBridgeException("unknown", "GitHub release metadata is too large")
+                }
+                val buffer = ByteArrayOutputStream()
+                connection.inputStream.use { input ->
+                    val chunk = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(chunk)
+                        if (read < 0) break
+                        total += read
+                        if (total > maxBytes) {
+                            throw EngineBridgeException("unknown", "GitHub release metadata is too large")
+                        }
+                        buffer.write(chunk, 0, read)
+                    }
+                }
+                JSONObject().put("body", buffer.toString(Charsets.UTF_8.name()))
+            } finally {
+                connection.disconnect()
+            }
+        }
+    }
 
     @Command
     fun openExternalUrl(invoke: Invoke) {

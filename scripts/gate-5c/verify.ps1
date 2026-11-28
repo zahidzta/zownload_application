@@ -3,7 +3,7 @@
 
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('release-apk', 'app-update')]
+    [ValidateSet('release-apk', 'app-update', 'device-upgrade')]
     [string]$Case
 )
 
@@ -47,11 +47,29 @@ function Initialize-PinnedToolchain {
     Assert-True (Test-Path -LiteralPath $apksigner -PathType Leaf) `
         "apksigner.bat is missing at $apksigner"
     $env:JAVA_HOME = (Resolve-Path -LiteralPath $pinnedJdk).Path
-    $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
+    $env:PATH = "$env:JAVA_HOME\bin;$(Join-Path $sdk 'platform-tools');$env:PATH"
     $env:ANDROID_HOME = $sdk
     $env:ANDROID_SDK_ROOT = $sdk
     $env:NDK_HOME = Join-Path $sdk 'ndk\30.0.16248370'
     New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+}
+
+function Restore-CargoToml {
+    param([string]$CargoToml, [byte[]]$OriginalBytes, [string]$GeneratedText)
+    $currentText = [System.IO.File]::ReadAllText($CargoToml)
+    if ($currentText -cne $GeneratedText) {
+        return
+    }
+    for ($attempt = 0; $attempt -lt 10; $attempt++) {
+        try {
+            [System.IO.File]::WriteAllBytes($CargoToml, $OriginalBytes)
+            return
+        }
+        catch [System.IO.IOException] {
+            if ($attempt -eq 9) { throw }
+            Start-Sleep -Milliseconds 400
+        }
+    }
 }
 
 function Assert-NoTrackedSecretsOrBinaries {
@@ -223,10 +241,7 @@ if ($Case -eq 'release-apk') {
     }
     finally {
         Pop-Location
-        $cargoCurrentText = [System.IO.File]::ReadAllText($cargoToml)
-        if ($cargoCurrentText -ceq $tauriGeneratedCargoText) {
-            [System.IO.File]::WriteAllBytes($cargoToml, $cargoOriginalBytes)
-        }
+        Restore-CargoToml -CargoToml $cargoToml -OriginalBytes $cargoOriginalBytes -GeneratedText $tauriGeneratedCargoText
     }
 
     $aabs = @(Get-ChildItem -LiteralPath $outputsRoot -Recurse -Filter '*.aab' -ErrorAction SilentlyContinue)
@@ -315,4 +330,270 @@ elseif ($Case -eq 'app-update') {
         Pop-Location
     }
     Write-Output 'PASS: Gate 5C V2 Android app-update checks passed.'
+}
+elseif ($Case -eq 'device-upgrade') {
+    $releaseConfig = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'release-config.json') -Raw | ConvertFrom-Json
+    $manifestPath = Join-Path $root 'work\android\gate-5a\5a-06-package\android-engine-manifest.json'
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
+        & powershell -NoProfile -File (Join-Path $root 'scripts\gate-5a\stage-android-package.ps1')
+        Assert-True ($LASTEXITCODE -eq 0) 'stage-android-package.ps1 failed.'
+    }
+
+    $adb = Join-Path $sdk 'platform-tools\adb.exe'
+    $aapt2 = Join-Path $sdk 'build-tools\36.0.0\aapt2.exe'
+    $gradle = Join-Path $androidProject 'gradlew.bat'
+    Assert-True (Test-Path -LiteralPath $adb -PathType Leaf) 'adb.exe is required for Gate 5C device verification.'
+    Assert-True (Test-Path -LiteralPath $aapt2 -PathType Leaf) 'aapt2.exe is required for Gate 5C device verification.'
+
+    $connected = @(& $adb devices | Where-Object { $_ -match '^\S+\s+device$' })
+    Assert-True ($connected.Count -gt 0) 'Connect a physical arm64-v8a Android 10+ device to run Gate 5C V3.'
+    $device = $null
+    foreach ($row in $connected) {
+        $candidate = ($row -split '\s+')[0]
+        $candidateApi = [int]((& $adb -s $candidate shell getprop ro.build.version.sdk | Out-String).Trim())
+        $candidateAbi = (& $adb -s $candidate shell getprop ro.product.cpu.abi | Out-String).Trim()
+        $candidateQemu = (& $adb -s $candidate shell getprop ro.kernel.qemu | Out-String).Trim()
+        if ($candidateQemu -ne '1' -and $candidateApi -ge 29 -and $candidateAbi -eq 'arm64-v8a') {
+            $device = @{ Serial = $candidate; Api = $candidateApi; Abi = $candidateAbi }
+            break
+        }
+    }
+    Assert-True ($null -ne $device) 'No physical arm64-v8a Android 10+ (API 29+) device is attached.'
+    $serial = $device.Serial
+    $api = $device.Api
+    $abi = $device.Abi
+    $model = (& $adb -s $serial shell getprop ro.product.model | Out-String).Trim()
+    $fingerprint = (& $adb -s $serial shell getprop ro.build.fingerprint | Out-String).Trim()
+    Write-Output "Selected physical device: $model serial=$serial API=$api ABI=$abi"
+    Write-Output "Device fingerprint: $fingerprint"
+
+    $trustDump = (& $adb -s $serial shell dumpsys trust | Out-String)
+    if ($trustDump -match 'deviceLocked=1') {
+        throw "Physical device $model ($serial) screen is locked. Unlock the device screen and keep it unlocked while plugged in, then re-run."
+    }
+    $stayAwakeOriginal = (& $adb -s $serial shell settings get global stay_on_while_plugged_in | Out-String).Trim()
+    & $adb -s $serial shell svc power stayon usb | Out-Null
+    & $adb -s $serial shell input keyevent 224 | Out-Null
+    & $adb -s $serial shell wm dismiss-keyguard | Out-Null
+    & $adb -s $serial shell input keyevent 3 | Out-Null
+
+    function Invoke-ReleaseBuildForVersion {
+        param([string]$TargetVersion, [string]$ConfigOverlayPath, [string]$OutApkPath)
+        $outputsRoot = Join-Path $androidProject 'app\build\outputs'
+        $bundleRoot = Join-Path $outputsRoot 'bundle'
+        if (Test-Path -LiteralPath $bundleRoot -PathType Container) {
+            Remove-Item -LiteralPath $bundleRoot -Recurse -Force
+        }
+
+        $cargoToml = Join-Path $root 'src-tauri\Cargo.toml'
+        $cargoOriginalBytes = [System.IO.File]::ReadAllBytes($cargoToml)
+        $cargoOriginalText = [System.Text.Encoding]::UTF8.GetString($cargoOriginalBytes)
+        $tauriGeneratedCargoText = $cargoOriginalText.Replace(
+            'tauri-build = { version = "=2.7.3" }',
+            'tauri-build = { version = "=2.7.3", features = [] }'
+        ).Replace(
+            'tauri = { version = "=2.12.4" }',
+            'tauri = { version = "=2.12.4", features = [] }'
+        )
+
+        $buildLog = Join-Path $logDir "5c-04-release-build-$TargetVersion.log"
+        Push-Location $root
+        try {
+            $prev = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            if ($ConfigOverlayPath) {
+                & npm.cmd run tauri -- android build --apk --target aarch64 --ci --config $ConfigOverlayPath 2>&1 | Out-File -LiteralPath $buildLog -Encoding utf8
+            }
+            else {
+                & npm.cmd run android:release 2>&1 | Out-File -LiteralPath $buildLog -Encoding utf8
+            }
+            $buildExit = $LASTEXITCODE
+            $ErrorActionPreference = $prev
+            if ($buildExit -ne 0) {
+                Get-Content -LiteralPath $buildLog -Tail 50
+                throw "Release build for $TargetVersion failed ($buildExit). Full log: $buildLog"
+            }
+        }
+        finally {
+            Pop-Location
+            Restore-CargoToml -CargoToml $cargoToml -OriginalBytes $cargoOriginalBytes -GeneratedText $tauriGeneratedCargoText
+        }
+
+        $aabs = @(Get-ChildItem -LiteralPath $outputsRoot -Recurse -Filter '*.aab' -ErrorAction SilentlyContinue)
+        Assert-True ($aabs.Count -eq 0) "Disallowed AAB output found during $TargetVersion build"
+        $builtApks = @(Get-ChildItem -LiteralPath (Join-Path $outputsRoot 'apk') -Recurse -Filter '*-release*.apk' |
+            Where-Object { $_.Name -notlike '*-unsigned*' })
+        Assert-True ($builtApks.Count -eq 1) "Expected 1 signed release APK for $TargetVersion, found $($builtApks.Count)"
+        Copy-Item -LiteralPath $builtApks[0].FullName -Destination $OutApkPath -Force
+
+        Assert-ApkProvenanceAndSigning `
+            -ApkPath $OutApkPath `
+            -ExpectedCertSha256 $releaseConfig.signing.certSha256 `
+            -ManifestPath $manifestPath
+
+        $badging = (& $aapt2 dump badging $OutApkPath 2>&1 | Out-String)
+        Assert-True ($badging.Contains("versionName='$TargetVersion'")) "APK $OutApkPath does not have versionName='$TargetVersion'"
+    }
+
+    $tauriConfPath = Join-Path $root 'src-tauri\tauri.conf.json'
+    $tauriConfObj = Get-Content -LiteralPath $tauriConfPath -Raw | ConvertFrom-Json
+    $candidateVersion = [string]$tauriConfObj.version
+    Assert-True ($candidateVersion -ceq '0.0.4') "Expected src-tauri/tauri.conf.json version 0.0.4, found $candidateVersion"
+
+    $lowerConfPath = Join-Path $logDir 'tauri-0.0.3.json'
+    $lowerConfObj = Get-Content -LiteralPath $tauriConfPath -Raw | ConvertFrom-Json
+    $lowerConfObj.version = '0.0.3'
+    [System.IO.File]::WriteAllText($lowerConfPath, ($lowerConfObj | ConvertTo-Json -Depth 10), [System.Text.UTF8Encoding]::new($false))
+
+    $apk003 = Join-Path $logDir 'Zownload_0.0.3_arm64-v8a.apk'
+    $apk004 = Join-Path $logDir 'Zownload_0.0.4_arm64-v8a.apk'
+
+    # Build 0.0.3 first, then 0.0.4 so generated tauri.properties returns to 0.0.4 / versionCode 4.
+    Invoke-ReleaseBuildForVersion -TargetVersion '0.0.3' -ConfigOverlayPath $lowerConfPath -OutApkPath $apk003
+    Invoke-ReleaseBuildForVersion -TargetVersion '0.0.4' -ConfigOverlayPath $null -OutApkPath $apk004
+
+    $apk003Bytes = (Get-Item -LiteralPath $apk003).Length
+    $apk003Sha = Get-Sha256 $apk003
+    $apk004Bytes = (Get-Item -LiteralPath $apk004).Length
+    $apk004Sha = Get-Sha256 $apk004
+    Write-Output "0.0.3 release APK: bytes=$apk003Bytes sha256=$apk003Sha"
+    Write-Output "0.0.4 release APK: bytes=$apk004Bytes sha256=$apk004Sha"
+
+    $fixturePort = 18550
+    $fixtureLog = Join-Path $logDir '5c-04-fixture-http.log'
+    if (Test-Path -LiteralPath $fixtureLog) { Remove-Item -LiteralPath $fixtureLog -Force }
+    $fixtureErrLog = Join-Path $logDir '5c-04-fixture-err.log'
+    $fixtureProc = Start-Process -FilePath 'python' -ArgumentList @(
+        (Join-Path $PSScriptRoot 'fixture-server.py'),
+        '--port', "$fixturePort",
+        '--rate-bps', '120000',
+        '--release-version', '0.0.9',
+        '--log', $fixtureLog
+    ) -PassThru -RedirectStandardOutput (Join-Path $logDir '5c-04-fixture-stdout.log') `
+      -RedirectStandardError $fixtureErrLog -WindowStyle Hidden
+
+    try {
+        & $adb -s $serial shell input keyevent 224 | Out-Null
+        & $adb -s $serial shell wm dismiss-keyguard | Out-Null
+        & $adb -s $serial shell input keyevent 3 | Out-Null
+        Start-Sleep -Seconds 1
+        if ($fixtureProc.HasExited) {
+            Get-Content -LiteralPath $fixtureErrLog -Tail 30
+            throw 'Gate 5C fixture server failed to start.'
+        }
+        & $adb -s $serial reverse "tcp:$fixturePort" "tcp:$fixturePort" | Out-Null
+        Assert-True ($LASTEXITCODE -eq 0) 'adb reverse failed for Gate 5C fixture port.'
+
+        # Phase A: Controlled FR-76 fixture check + browser Intent.ACTION_VIEW handoff (debug instrumentation)
+        Write-Output '=== Phase A: FR-76 controlled fixture & browser handoff ==='
+        $prev = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        & $adb -s $serial uninstall com.zownload.app 2>&1 | Out-Null
+        & $adb -s $serial uninstall com.zownload.app.test 2>&1 | Out-Null
+        $ErrorActionPreference = $prev
+
+        Push-Location $root
+        try {
+            $dbgLog = Join-Path $logDir '5c-04-debug-build.log'
+            $prev = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            & npm.cmd run android:debug 2>&1 | Out-File -LiteralPath $dbgLog -Encoding utf8
+            $dbgExit = $LASTEXITCODE
+            $ErrorActionPreference = $prev
+            if ($dbgExit -ne 0) {
+                Get-Content -LiteralPath $dbgLog -Tail 40
+                throw "Debug build for Phase A failed ($dbgExit)"
+            }
+        }
+        finally {
+            Pop-Location
+        }
+        $testBuildLog = Join-Path $logDir '5c-04-test-apk.log'
+        $prev = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        & $gradle --no-daemon --project-dir $androidProject --no-configuration-cache `
+            :app:assembleUniversalDebugAndroidTest `
+            -x :app:rustBuildUniversalDebug `
+            -x :app:rustBuildArm64Debug `
+            -x :app:rustBuildArmDebug `
+            -x :app:rustBuildX86Debug `
+            -x :app:rustBuildX86_64Debug 2>&1 | Out-File -LiteralPath $testBuildLog -Encoding utf8
+        $testBuildExit = $LASTEXITCODE
+        $ErrorActionPreference = $prev
+        if ($testBuildExit -ne 0) {
+            Get-Content -LiteralPath $testBuildLog -Tail 40
+            throw "assembleUniversalDebugAndroidTest failed ($testBuildExit)"
+        }
+
+        $dbgApk = Join-Path $androidProject 'app\build\outputs\apk\universal\debug\app-universal-debug.apk'
+        $testApk = Join-Path $androidProject 'app\build\outputs\apk\androidTest\universal\debug\app-universal-debug-androidTest.apk'
+        foreach ($pkg in @($dbgApk, $testApk)) {
+            $inst = (& $adb -s $serial install -r $pkg 2>&1 | Out-String).Trim()
+            Assert-True ($LASTEXITCODE -eq 0 -and $inst.Contains('Success')) "Failed to install $(Split-Path $pkg -Leaf): $inst"
+        }
+
+        & $adb -s $serial logcat -c | Out-Null
+        $releasesFixtureB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("http://127.0.0.1:$fixturePort/releases/latest"))
+        $instrLog = Join-Path $logDir '5c-04-fr76-instr.log'
+        $prev = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        & $adb -s $serial shell am instrument -w -r `
+            -e class 'com.zownload.app.AndroidAppUpdateDeviceTest' `
+            -e releasesFixtureUrlB64 $releasesFixtureB64 `
+            'com.zownload.app.test/androidx.test.runner.AndroidJUnitRunner' 2>&1 | Out-File -LiteralPath $instrLog -Encoding utf8
+        $instrExit = $LASTEXITCODE
+        $ErrorActionPreference = $prev
+        $instrRaw = Get-Content -LiteralPath $instrLog -Raw
+        if ($instrExit -ne 0 -or -not $instrRaw.Contains('OK (1 test)')) {
+            Get-Content -LiteralPath $instrLog -Tail 40
+            throw 'AndroidAppUpdateDeviceTest failed.'
+        }
+        $logcatFr76 = (& $adb -s $serial logcat -d -s 'Zownload5C:I' 'Zownload5C04:I' '*:S' | Out-String)
+        Assert-True ($logcatFr76.Contains('OPEN_EXTERNAL_URL url=https://github.com/zahidzta/zownload_application/releases/download/app-v0.0.9/Zownload_0.0.9_arm64-v8a.apk')) `
+            'Missing OPEN_EXTERNAL_URL log entry.'
+        Assert-True ($logcatFr76.Contains('FR76_HANDOFF_VERIFIED')) 'Missing FR76_HANDOFF_VERIFIED log entry.'
+
+        $prev = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        & $adb -s $serial uninstall com.zownload.app 2>&1 | Out-Null
+        & $adb -s $serial uninstall com.zownload.app.test 2>&1 | Out-Null
+        $ErrorActionPreference = $prev
+
+        # Phase B: Clean install signed release 0.0.3
+        Write-Output '=== Phase B: Clean install signed release 0.0.3 ==='
+        $install003 = (& $adb -s $serial install $apk003 2>&1 | Out-String).Trim()
+        Assert-True ($LASTEXITCODE -eq 0 -and $install003.Contains('Success')) "Clean install 0.0.3 failed: $install003"
+        $pkgDump003 = (& $adb -s $serial shell dumpsys package com.zownload.app | Out-String)
+        $firstInstallMatch = [regex]::Match($pkgDump003, 'firstInstallTime=([^\r\n]+)')
+        Assert-True $firstInstallMatch.Success 'Could not read firstInstallTime after 0.0.3 clean install.'
+        $firstInstall003 = $firstInstallMatch.Groups[1].Value.Trim()
+
+        & python (Join-Path $PSScriptRoot 'drive-release-device.py') `
+            --adb $adb --serial $serial --phase clean-003 --base-url "http://127.0.0.1:$fixturePort"
+        Assert-True ($LASTEXITCODE -eq 0) 'Phase B release 0.0.3 device check failed.'
+
+        # Phase C: Same-key in-place upgrade to signed release 0.0.4
+        Write-Output '=== Phase C: Same-key in-place upgrade to 0.0.4 ==='
+        $upgrade004 = (& $adb -s $serial install -r $apk004 2>&1 | Out-String).Trim()
+        Assert-True ($LASTEXITCODE -eq 0 -and $upgrade004.Contains('Success')) "In-place upgrade to 0.0.4 failed: $upgrade004"
+
+        & python (Join-Path $PSScriptRoot 'drive-release-device.py') `
+            --adb $adb --serial $serial --phase upgrade-004 --base-url "http://127.0.0.1:$fixturePort" `
+            --prior-first-install $firstInstall003
+        Assert-True ($LASTEXITCODE -eq 0) 'Phase C release 0.0.4 upgrade device check failed.'
+
+        Write-Output "PASS: Gate 5C V3 clean install (0.0.3) and same-key upgrade (0.0.4) passed on $model (API $api, $abi)."
+    }
+    finally {
+        if ($stayAwakeOriginal -eq '0' -or $stayAwakeOriginal -eq 'null' -or [string]::IsNullOrWhiteSpace($stayAwakeOriginal)) {
+            try { & $adb -s $serial shell svc power stayon false | Out-Null } catch {}
+        }
+        else {
+            try { & $adb -s $serial shell settings put global stay_on_while_plugged_in $stayAwakeOriginal | Out-Null } catch {}
+        }
+        try { & $adb -s $serial reverse --remove "tcp:$fixturePort" | Out-Null } catch {}
+        if ($fixtureProc -and -not $fixtureProc.HasExited) {
+            try { $fixtureProc.Kill() } catch {}
+        }
+    }
 }

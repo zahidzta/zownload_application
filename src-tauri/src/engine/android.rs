@@ -12,12 +12,10 @@ use crate::{
     },
     android_queue::{AndroidEngineBackend, AndroidEventSink, AndroidQueueCore},
     android_zip::PendingArchiveStore,
-    contract::{
-        AppError, DownloadRequest, EngineUpdateInfo, ErrorCode, Format, QueueItem, Settings,
-    },
+    contract::{AppError, DownloadRequest, EngineUpdateInfo, ErrorCode, Format, QueueItem},
     persistence::Database,
 };
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
     fs::File,
     os::fd::FromRawFd,
@@ -102,6 +100,16 @@ struct OpenExternalUrlArgs<'a> {
     url: &'a str,
 }
 
+#[derive(Serialize)]
+struct FetchReleaseArgs<'a> {
+    url: &'a str,
+}
+
+#[derive(Deserialize)]
+struct FetchReleaseReply {
+    body: String,
+}
+
 impl<R: Runtime> AndroidEngine<R> {
     fn call<T: DeserializeOwned, A: Serialize>(
         &self,
@@ -134,6 +142,12 @@ impl<R: Runtime> AndroidEngine<R> {
     pub(crate) fn open_external_url(&self, url: &str) -> Result<(), AppError> {
         let _: serde_json::Value = self.call("openExternalUrl", OpenExternalUrlArgs { url })?;
         Ok(())
+    }
+
+    pub(crate) fn fetch_latest_app_release(&self, url: &str) -> Result<String, AppError> {
+        let reply: FetchReleaseReply =
+            self.call("fetchLatestAppRelease", FetchReleaseArgs { url })?;
+        Ok(reply.body)
     }
 }
 

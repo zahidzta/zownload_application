@@ -55,4 +55,18 @@ class AndroidReleaseUrlTest {
             ),
         )
     }
+
+    @Test
+    fun releasesApiAllowlistRestrictsReleaseToOfficialGitHubAndAllowsLoopbackOnlyInDebug() {
+        val official = "https://api.github.com/repos/zahidzta/zownload_application/releases/latest"
+        assertTrue(isAllowedAndroidReleasesApiUrl(official, isDebug = false))
+        assertTrue(isAllowedAndroidReleasesApiUrl(official, isDebug = true))
+
+        assertFalse(isAllowedAndroidReleasesApiUrl("http://127.0.0.1:18550/releases/latest", isDebug = false))
+        assertTrue(isAllowedAndroidReleasesApiUrl("http://127.0.0.1:18550/releases/latest", isDebug = true))
+        assertTrue(isAllowedAndroidReleasesApiUrl("http://localhost:18550/releases/latest", isDebug = true))
+
+        assertFalse(isAllowedAndroidReleasesApiUrl("https://evil.example/releases/latest", isDebug = false))
+        assertFalse(isAllowedAndroidReleasesApiUrl("https://evil.example/releases/latest", isDebug = true))
+    }
 }

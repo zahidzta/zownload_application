@@ -136,7 +136,7 @@ export function SettingsShell({ locale, onBack, onChangeLanguage, flowStore,
                   : t(locale, 'settings.appUpToDate')}
               {appUpdateInfo.latest ? ` ${appUpdateInfo.current} → ${appUpdateInfo.latest}` : ''}
             </p>}
-            {appUpdateError && <p role="alert" className="text-small text-danger">
+            {appUpdateError && (!isAndroid || !appUpdateInfo?.error) && <p role="alert" className="text-small text-danger">
               {t(locale, isAndroid ? 'settings.appUpdateOpenFailed' : 'settings.appUpdateFailed')}
             </p>}
             {appUpdateInfo?.updateAvailable && <Button

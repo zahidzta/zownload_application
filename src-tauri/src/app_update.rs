@@ -6,7 +6,7 @@
 
 use crate::contract::AppUpdateInfo;
 use serde::{Deserialize, Serialize};
-#[cfg(any(target_os = "linux", target_os = "android", test))]
+#[cfg(any(target_os = "linux", test))]
 use std::io::Read;
 #[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
@@ -179,7 +179,7 @@ fn validate_github_asset_url(
     Ok(())
 }
 
-#[cfg(any(target_os = "linux", target_os = "android", test))]
+#[cfg(any(target_os = "linux", test))]
 fn fetch_latest_github_release(api_url: &str) -> Result<GithubRelease, String> {
     const MAX_RESPONSE: u64 = 512 * 1024;
     let client = reqwest::blocking::Client::builder()
@@ -322,6 +322,27 @@ fn select_apk_asset(release: &GithubRelease) -> Result<(String, String), String>
 }
 
 #[cfg(any(target_os = "android", test))]
+fn select_newer_apk_asset(
+    release: &GithubRelease,
+    current: &str,
+) -> Result<Option<(String, String)>, String> {
+    if release.draft || release.prerelease {
+        return Err("latest release is not stable".into());
+    }
+    let version = release
+        .tag_name
+        .strip_prefix("app-v")
+        .ok_or_else(|| "latest release has an unexpected tag".to_owned())?;
+    if !stable_version_is_newer(version, "0.0.0") {
+        return Err("latest release has an invalid stable version".into());
+    }
+    if !stable_version_is_newer(version, current) {
+        return Ok(None);
+    }
+    select_apk_asset(release).map(Some)
+}
+
+#[cfg(test)]
 fn fetch_latest_apk_from(api_url: &str) -> Result<(String, String), String> {
     let release = fetch_latest_github_release(api_url)?;
     select_apk_asset(&release)
@@ -350,11 +371,25 @@ fn android_releases_api(data: &Path) -> String {
 }
 
 #[cfg(target_os = "android")]
-async fn fetch_latest_apk_async(data: &Path) -> Result<(String, String), String> {
+async fn fetch_latest_apk_release_async(
+    app: &AppHandle,
+    data: &Path,
+) -> Result<GithubRelease, String> {
     let api_url = android_releases_api(data);
-    tauri::async_runtime::spawn_blocking(move || fetch_latest_apk_from(&api_url))
-        .await
-        .map_err(|error| error.to_string())?
+    let engine = app
+        .try_state::<std::sync::Arc<crate::engine::AndroidEngine<tauri::Wry>>>()
+        .ok_or_else(|| "Android engine bridge is unavailable".to_owned())?;
+    let engine = std::sync::Arc::clone(engine.inner());
+    let body = tauri::async_runtime::spawn_blocking(move || {
+        engine.fetch_latest_app_release(&api_url).map_err(|error| {
+            error
+                .detail
+                .unwrap_or_else(|| "could not fetch GitHub release metadata".to_owned())
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    serde_json::from_str(&body).map_err(|error| error.to_string())
 }
 
 #[cfg(target_os = "android")]
@@ -478,10 +513,18 @@ pub(crate) async fn check_daily(app: &AppHandle) -> Result<AppUpdateInfo, String
             },
         }
         #[cfg(target_os = "android")]
-        match fetch_latest_apk_async(&data).await {
-            Ok((version, url)) => {
+        match fetch_latest_apk_release_async(app, &data)
+            .await
+            .and_then(|release| select_newer_apk_asset(&release, &current))
+        {
+            Ok(Some((version, url))) => {
                 state.latest = Some(version);
                 state.latest_url = Some(url);
+                state.error = None;
+            }
+            Ok(None) => {
+                state.latest = None;
+                state.latest_url = None;
                 state.error = None;
             }
             Err(error) => state.error = Some(error),
@@ -503,7 +546,8 @@ pub(crate) async fn install_available(app: &AppHandle) -> Result<(), String> {
     }
     #[cfg(target_os = "android")]
     {
-        let (latest, url) = fetch_latest_apk_async(&data).await?;
+        let release = fetch_latest_apk_release_async(app, &data).await?;
+        let (latest, url) = select_apk_asset(&release)?;
         if Some(latest.as_str()) != state.latest.as_deref() {
             return Err("saved APK update is no longer available".into());
         }
@@ -848,5 +892,25 @@ mod tests {
         .unwrap();
         assert_eq!(android_releases_api(&tmp), GITHUB_RELEASES_API);
         fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn android_older_release_without_apk_is_treated_as_up_to_date() {
+        let older = GithubRelease {
+            tag_name: "app-v0.0.2".into(),
+            draft: false,
+            prerelease: false,
+            assets: vec![GithubReleaseAsset {
+                name: "Zownload_0.0.2_amd64.AppImage".into(),
+                browser_download_url: "https://github.com/zahidzta/zownload_application/releases/download/app-v0.0.2/Zownload_0.0.2_amd64.AppImage".into(),
+            }],
+        };
+        assert_eq!(select_newer_apk_asset(&older, "0.0.3").unwrap(), None);
+
+        let newer_missing_apk = GithubRelease {
+            tag_name: "app-v0.0.9".into(),
+            ..older
+        };
+        assert!(select_newer_apk_asset(&newer_missing_apk, "0.0.3").is_err());
     }
 }

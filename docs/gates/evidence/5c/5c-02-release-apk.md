@@ -9,8 +9,8 @@ V1 passed locally on 2026-11-28 with `powershell -NoProfile -File scripts/gate-5
 
 - Artifact (strictly local, ignored under `work/android/gate-5c/`): `work/android/gate-5c/Zownload_0.0.4_arm64-v8a.apk`
 - Version: `0.0.4` (`versionCode 4`), `minSdk = 24`, `targetSdk = 36`, ABI: `arm64-v8a` only
-- Release APK size: `43,402,679` bytes
-- APK SHA-256: `9f8d9e3dffa802ee43f7770a382301f68d3327ed7cbf52579152190afbd43d66`
+- Release APK size: `43,446,239` bytes (updated after `5C-03`/`5C-04` Android HTTPS update bridge; initial `5C-02` build was `43,402,679` bytes)
+- APK SHA-256: `cd5bf40a275c2bcb85e7d3952dacf7c528b7c5a5a3755a42761a37e7db5d5f71`
 - Signing certificate SHA-256 (public): `b2260319c0cad655bc1e13646005569966ba28ef307c685182fecdd85ab1d86b`
 - Signing algorithm: RSA-4096 PKCS12 (`alias = zownload-release`) stored outside the repository at `C:\Users\zahid\zownload-signing\zownload-release.keystore`
 
