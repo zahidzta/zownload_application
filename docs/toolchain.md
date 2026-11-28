@@ -899,3 +899,7 @@ Only the public signing certificate SHA-256 fingerprint (`b2260319c0cad655bc1e13
 1. Store the PKCS12 keystore (`zownload-release.keystore`) and its credentials (`signing.properties`) exclusively outside the repository (e.g., `%USERPROFILE%\zownload-signing\` plus an encrypted offline backup medium such as an encrypted USB drive or password-manager vault).
 2. Perform a backup readability drill from the offline copy before any public distribution: copy the backup keystore to a temporary directory and verify it with `keytool -list -v -keystore <backup-copy> -alias zownload-release`, confirming the certificate SHA-256 fingerprint matches `B2:26:03:19:C0:CA:D6:55:BC:1E:13:64:60:05:56:99:66:BA:28:EF:30:7C:68:51:82:FE:CD:D8:5A:B1:D8:6B`, then remove the temporary copy.
 3. All future Android release APKs must be signed with this same keystore; losing or changing it breaks in-place upgrades (`5C-04`).
+
+## 5C-05 Android release workflow and allowlist guard
+
+[`.github/workflows/android-release.yml`](../.github/workflows/android-release.yml) runs with read-only `contents: read` permission on Android/Gate 5C pull requests and owner-restricted `workflow_dispatch`. It runs `scripts/gate-5c/test-release-android.py` to enforce the `Zownload_<version>_arm64-v8a.apk` allowlist, pinned certificate fingerprint, `arm64-v8a`-only ABI filter, 5A-06 payload hashes, and unchanged desktop `latest.json` / desktop assets. While the 5A-06 Android distribution blocker remains open, the workflow performs no CI artifact uploads or draft release attachments.

@@ -3,7 +3,7 @@
 
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('release-apk', 'app-update', 'device-upgrade')]
+    [ValidateSet('release-apk', 'app-update', 'device-upgrade', 'release-workflow')]
     [string]$Case
 )
 
@@ -492,6 +492,16 @@ elseif ($Case -eq 'device-upgrade') {
         & $adb -s $serial uninstall com.zownload.app.test 2>&1 | Out-Null
         $ErrorActionPreference = $prev
 
+        $cargoTomlDbg = Join-Path $root 'src-tauri\Cargo.toml'
+        $cargoOrigDbgBytes = [System.IO.File]::ReadAllBytes($cargoTomlDbg)
+        $cargoOrigDbgText = [System.Text.Encoding]::UTF8.GetString($cargoOrigDbgBytes)
+        $cargoGenDbgText = $cargoOrigDbgText.Replace(
+            'tauri-build = { version = "=2.7.3" }',
+            'tauri-build = { version = "=2.7.3", features = [] }'
+        ).Replace(
+            'tauri = { version = "=2.12.4" }',
+            'tauri = { version = "=2.12.4", features = [] }'
+        )
         Push-Location $root
         try {
             $dbgLog = Join-Path $logDir '5c-04-debug-build.log'
@@ -507,6 +517,7 @@ elseif ($Case -eq 'device-upgrade') {
         }
         finally {
             Pop-Location
+            Restore-CargoToml -CargoToml $cargoTomlDbg -OriginalBytes $cargoOrigDbgBytes -GeneratedText $cargoGenDbgText
         }
         $testBuildLog = Join-Path $logDir '5c-04-test-apk.log'
         $prev = $ErrorActionPreference
@@ -596,4 +607,31 @@ elseif ($Case -eq 'device-upgrade') {
             try { $fixtureProc.Kill() } catch {}
         }
     }
+}
+elseif ($Case -eq 'release-workflow') {
+    $releaseConfig = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'release-config.json') -Raw | ConvertFrom-Json
+    $tauriConf = Get-Content -LiteralPath (Join-Path $root 'src-tauri\tauri.conf.json') -Raw | ConvertFrom-Json
+    $version = [string]$tauriConf.version
+    $manifestPath = Join-Path $root 'work\android\gate-5a\5a-06-package\android-engine-manifest.json'
+    $stagedApk = Join-Path $logDir "Zownload_${version}_arm64-v8a.apk"
+    Assert-True (Test-Path -LiteralPath $manifestPath -PathType Leaf) 'Missing 5A-06 manifest; run stage-android-package.ps1.'
+    Assert-True (Test-Path -LiteralPath $stagedApk -PathType Leaf) "Missing local signed release APK $stagedApk; run -Case release-apk first."
+
+    $workflowPath = Join-Path $root '.github\workflows\android-release.yml'
+    Assert-True (Test-Path -LiteralPath $workflowPath -PathType Leaf) 'Missing .github/workflows/android-release.yml'
+    $workflowText = Get-Content -LiteralPath $workflowPath -Raw
+    Assert-True ($workflowText.Contains('permissions:') -and $workflowText.Contains('contents: read')) 'Android release workflow must default to read-only contents permission.'
+    Assert-True ($workflowText.Contains('scripts/gate-5c/test-release-android.py')) 'Android release workflow must run test-release-android.py.'
+    Assert-True ($workflowText.Contains('5A-06')) 'Android release workflow must enforce the 5A-06 distribution blocker guard.'
+    Assert-True ($workflowText -notmatch 'upload-artifact|gh\s+release\s+upload') 'Android release workflow must not upload APKs while 5A-06 blocker stays open.'
+    Assert-True ($workflowText -notmatch 'echo\s+["\x27]?\$ZOWNLOAD_ANDROID_KEYSTORE_PASSWORD|echo\s+["\x27]?\$ZOWNLOAD_ANDROID_KEY_PASSWORD') 'Workflow must never echo signing passwords.'
+
+    & python (Join-Path $PSScriptRoot 'test-release-android.py') `
+        --apk $stagedApk `
+        --version $version `
+        --cert-sha256 $releaseConfig.signing.certSha256 `
+        --manifest $manifestPath `
+        --apksigner $apksigner
+    Assert-True ($LASTEXITCODE -eq 0) 'test-release-android.py failed.'
+    Write-Output 'PASS: Gate 5C V4 Android release workflow, allowlist, and provenance checks passed.'
 }
