@@ -3,7 +3,7 @@
 
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('release-apk', 'app-update', 'device-upgrade', 'release-workflow')]
+    [ValidateSet('release-apk', 'app-update', 'device-upgrade', 'release-workflow', 'checkpoint')]
     [string]$Case
 )
 
@@ -626,7 +626,7 @@ elseif ($Case -eq 'release-workflow') {
     Assert-True ($workflowText -notmatch 'upload-artifact|gh\s+release\s+upload') 'Android release workflow must not upload APKs while 5A-06 blocker stays open.'
     Assert-True ($workflowText -notmatch 'echo\s+["\x27]?\$ZOWNLOAD_ANDROID_KEYSTORE_PASSWORD|echo\s+["\x27]?\$ZOWNLOAD_ANDROID_KEY_PASSWORD') 'Workflow must never echo signing passwords.'
 
-    & python (Join-Path $PSScriptRoot 'test-release-android.py') `
+    & python -B (Join-Path $PSScriptRoot 'test-release-android.py') `
         --apk $stagedApk `
         --version $version `
         --cert-sha256 $releaseConfig.signing.certSha256 `
@@ -634,4 +634,53 @@ elseif ($Case -eq 'release-workflow') {
         --apksigner $apksigner
     Assert-True ($LASTEXITCODE -eq 0) 'test-release-android.py failed.'
     Write-Output 'PASS: Gate 5C V4 Android release workflow, allowlist, and provenance checks passed.'
+}
+elseif ($Case -eq 'checkpoint') {
+    $readmePath = Join-Path $root 'README.md'
+    $checkpointPath = Join-Path $root 'docs\gates\evidence\5c\checkpoint.md'
+    $tasksPath = Join-Path $root 'docs\gates\evidence\5c\tasks.md'
+    $gatePlanPath = Join-Path $root 'docs\gates\gate-5c.md'
+    $statePath = Join-Path $root 'docs\STATE.md'
+
+    foreach ($p in @($readmePath, $checkpointPath, $tasksPath, $gatePlanPath, $statePath)) {
+        Assert-True (Test-Path -LiteralPath $p -PathType Leaf) "Missing Gate 5C checkpoint document: $p"
+    }
+
+    $readmeText = Get-Content -LiteralPath $readmePath -Raw
+    foreach ($term in @('## Android installation', 'arm64-v8a', 'Install unknown apps', 'Play Protect', 'same keystore')) {
+        Assert-True ($readmeText.Contains($term)) "README.md is missing Android install requirement: $term"
+    }
+
+    $checkpointText = Get-Content -LiteralPath $checkpointPath -Raw
+    foreach ($term in @('AC-20', 'AC-22', 'AC-23', 'AC-36', '43,446,239')) {
+        Assert-True ($checkpointText.Contains($term)) "Gate 5C checkpoint.md is missing required item: $term"
+    }
+
+    $stateLines = @(Get-Content -LiteralPath $statePath)
+    Assert-True ($stateLines.Count -le 70) "docs/STATE.md exceeds 70 lines ($($stateLines.Count))."
+
+    $mdFiles = @($readmePath, $statePath, $gatePlanPath) +
+        @(Get-ChildItem -LiteralPath (Join-Path $root 'docs\gates\evidence\5c') -Filter '*.md' | ForEach-Object { $_.FullName })
+    $linkRegex = [regex]'\[[^\]]+\]\(([^)#]+)(?:#[^)]+)?\)'
+    foreach ($mdFile in $mdFiles) {
+        $dir = Split-Path -Parent $mdFile
+        $text = Get-Content -LiteralPath $mdFile -Raw
+        foreach ($m in $linkRegex.Matches($text)) {
+            $target = $m.Groups[1].Value.Trim()
+            if ($target -match '^[a-zA-Z]+://') { continue }
+            $resolved = Join-Path $dir ($target -replace '/', '\')
+            Assert-True (Test-Path -LiteralPath $resolved) "Broken relative Markdown link '$target' in $mdFile"
+        }
+    }
+
+    Push-Location $root
+    try {
+        & git diff --check
+        Assert-True ($LASTEXITCODE -eq 0) 'git diff --check reported whitespace/conflict errors.'
+    }
+    finally {
+        Pop-Location
+    }
+
+    Write-Output "PASS: Gate 5C V5 documentation, compliance links, STATE.md ($($stateLines.Count)/70 lines), and hygiene checks passed."
 }
