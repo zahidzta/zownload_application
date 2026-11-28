@@ -20,6 +20,7 @@ def build_silent_mp3(frame_count: int = 1250) -> bytes:
 
 
 MP3_PAYLOAD = build_silent_mp3()
+LARGE_MP3_PAYLOAD = build_silent_mp3(frame_count=4800)
 TIMEOUT_MP3_PAYLOAD = build_silent_mp3(frame_count=2600)
 RECREATE_MP3_PAYLOAD = build_silent_mp3(frame_count=5400)
 HOME_MP3_PAYLOAD = build_silent_mp3(frame_count=13000)
@@ -49,6 +50,70 @@ def build_rss(port: int) -> bytes:
     return xml.encode("utf-8")
 
 
+def build_large_rss(port: int) -> bytes:
+    base = f"http://127.0.0.1:{port}"
+    entries = [
+        ("Track 01", f"{base}/large/track-01.mp3", len(LARGE_MP3_PAYLOAD)),
+        ("Track 02", f"{base}/large/track-02.mp3", len(LARGE_MP3_PAYLOAD)),
+        ("Track 03", f"{base}/large/track-03.mp3", len(LARGE_MP3_PAYLOAD)),
+        ("Track 04", f"{base}/large/track-04.mp3", len(LARGE_MP3_PAYLOAD)),
+        ("Track 05", f"{base}/large/track-05.mp3", len(LARGE_MP3_PAYLOAD)),
+        ("Repeat Track A", f"{base}/large/dup-1/repeat-track.mp3", len(LARGE_MP3_PAYLOAD)),
+        ("Missing Track", f"{base}/large/missing-track.mp3", len(LARGE_MP3_PAYLOAD)),
+        ("Repeat Track B", f"{base}/large/dup-2/repeat-track.mp3", len(LARGE_MP3_PAYLOAD)),
+        ("Track 06", f"{base}/large/track-06.mp3", len(LARGE_MP3_PAYLOAD)),
+        ("Track 07", f"{base}/large/track-07.mp3", len(LARGE_MP3_PAYLOAD)),
+        ("Track 08", f"{base}/large/track-08.mp3", len(LARGE_MP3_PAYLOAD)),
+        ("Track 09", f"{base}/large/track-09.mp3", len(LARGE_MP3_PAYLOAD)),
+        ("Track 10", f"{base}/large/track-10.mp3", len(LARGE_MP3_PAYLOAD)),
+    ]
+    items_xml = "\n".join(
+        f"""    <item>
+      <title>{title}</title>
+      <enclosure url="{url}" length="{length}" type="audio/mpeg" />
+    </item>"""
+        for title, url, length in entries
+    )
+    xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Zownload Gate 5B Large</title>
+    <link>{base}/large-playlist.xml</link>
+    <description>Deterministic Gate 5B rights-cleared large mixed playlist fixture</description>
+{items_xml}
+  </channel>
+</rss>
+"""
+    return xml.encode("utf-8")
+
+
+def build_sequential_rss(port: int) -> bytes:
+    base = f"http://127.0.0.1:{port}"
+    entries = [
+        ("Seq Alpha", f"{base}/seq/e1/seq-alpha.mp3", len(MP3_PAYLOAD)),
+        ("Seq Beta", f"{base}/seq/e2/seq-beta.mp3", len(MP3_PAYLOAD)),
+        ("Seq Alpha Dup", f"{base}/seq/e3/seq-alpha.mp3", len(MP3_PAYLOAD)),
+    ]
+    items_xml = "\n".join(
+        f"""    <item>
+      <title>{title}</title>
+      <enclosure url="{url}" length="{length}" type="audio/mpeg" />
+    </item>"""
+        for title, url, length in entries
+    )
+    xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Zownload Gate 5B Sequential</title>
+    <link>{base}/sequential-playlist.xml</link>
+    <description>Deterministic Gate 5B rights-cleared sequential playlist fixture</description>
+{items_xml}
+  </channel>
+</rss>
+"""
+    return xml.encode("utf-8")
+
+
 class FixtureHandler(BaseHTTPRequestHandler):
     server_version = "ZownloadFixture/1.0"
 
@@ -63,8 +128,13 @@ class FixtureHandler(BaseHTTPRequestHandler):
 
     def _serve(self, send_body: bool) -> None:
         clean_path = self.path.split("?", 1)[0]
-        if clean_path == "/playlist.xml":
-            body = build_rss(self.server.server_port)
+        rss_routes = {
+            "/playlist.xml": build_rss,
+            "/large-playlist.xml": build_large_rss,
+            "/sequential-playlist.xml": build_sequential_rss,
+        }
+        if clean_path in rss_routes:
+            body = rss_routes[clean_path](self.server.server_port)
             self.send_response(200)
             self.send_header("Content-Type", "application/rss+xml; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -73,20 +143,29 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             return
 
-        payloads = {
-            "/track-1.mp3": MP3_PAYLOAD,
-            "/track-2.mp3": MP3_PAYLOAD,
-            "/entry-1/fixture.mp3": MP3_PAYLOAD,
-            "/entry-2/fixture.mp3": MP3_PAYLOAD,
-            "/long.mp3": MP3_PAYLOAD,
-            "/long-timeout.mp3": TIMEOUT_MP3_PAYLOAD,
-            "/recreate-long.mp3": RECREATE_MP3_PAYLOAD,
-            "/home-long.mp3": HOME_MP3_PAYLOAD,
+        payloads: dict[str, tuple[bytes, int | None]] = {
+            "/track-1.mp3": (MP3_PAYLOAD, None),
+            "/track-2.mp3": (MP3_PAYLOAD, None),
+            "/entry-1/fixture.mp3": (MP3_PAYLOAD, None),
+            "/entry-2/fixture.mp3": (MP3_PAYLOAD, None),
+            "/long.mp3": (MP3_PAYLOAD, None),
+            "/long-timeout.mp3": (TIMEOUT_MP3_PAYLOAD, None),
+            "/recreate-long.mp3": (RECREATE_MP3_PAYLOAD, None),
+            "/home-long.mp3": (HOME_MP3_PAYLOAD, None),
+            "/large/dup-1/repeat-track.mp3": (LARGE_MP3_PAYLOAD, 0),
+            "/large/dup-2/repeat-track.mp3": (LARGE_MP3_PAYLOAD, 0),
+            "/seq/e1/seq-alpha.mp3": (MP3_PAYLOAD, 0),
+            "/seq/e2/seq-beta.mp3": (MP3_PAYLOAD, 0),
+            "/seq/e3/seq-alpha.mp3": (MP3_PAYLOAD, 0),
         }
-        payload = payloads.get(clean_path)
-        if payload is None:
+        for idx in range(1, 11):
+            payloads[f"/large/track-{idx:02d}.mp3"] = (LARGE_MP3_PAYLOAD, 0)
+
+        entry = payloads.get(clean_path)
+        if entry is None:
             self.send_error(404, "Not found")
             return
+        payload, rate_override = entry
 
         total = len(payload)
         range_header = self.headers.get("Range")
@@ -126,7 +205,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
         if not send_body:
             return
 
-        rate_bps = self.server.rate_bps
+        rate_bps = self.server.rate_bps if rate_override is None else rate_override
         pos = start
         try:
             while pos <= end:
@@ -137,7 +216,7 @@ class FixtureHandler(BaseHTTPRequestHandler):
                 pos = stop
                 if rate_bps > 0:
                     time.sleep(len(chunk) / float(rate_bps))
-        except (BrokenPipeError, ConnectionResetError):
+        except ConnectionError:
             return
 
 
