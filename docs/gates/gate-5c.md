@@ -5,7 +5,7 @@
 
 ## Scope and checkpoint
 
-Gate 5B was accepted by the owner on 2026-11-28; see the [Gate 5B checkpoint](evidence/5b/checkpoint.md) and [task evidence](evidence/5b/tasks.md). That acceptance authorizes Gate 5C planning (`5C-01`), not implementation or APK sharing.
+Gate 5B was accepted by the owner on 2026-11-28; see the [Gate 5B checkpoint](evidence/5b/checkpoint.md) and [task evidence](evidence/5b/tasks.md). On 2026-11-28, the owner accepted this Gate 5C plan, six-session budget checkpoint, and all four decisions below, authorizing implementation to begin with `5C-02` (or independent `5C-03`) in a fresh session while keeping all APKs strictly local.
 
 Gate 5C delivers (`PROJECT.md:793`): one signed `arm64-v8a` release `.apk`, stable GitHub Releases update discovery with browser APK link handoff (`FR-76`, `UC-14`, `AC-22`), a verified keystore backup procedure, clean-install and same-key upgrade proof over an older APK signed with the same keystore, an Android release workflow with strict allowlist enforcement (`AC-23`), Android install documentation (`PROJECT.md:307`), and release compliance evidence (`AC-36`).
 
@@ -21,12 +21,12 @@ See the [5A-06 package evidence](evidence/5a/5a-06-package-provenance.md) and [m
 
 Local-only signed release APKs may be built and tested on the owner's physical device under Gate 5C once this plan is accepted, while remaining ignored under `work/android/` or `src-tauri/gen/android/app/build/`.
 
-### Owner decisions required before implementation (5C-02)
+### Owner decisions (accepted 2026-11-28)
 
-1. **5A-06 distribution blocker disposition:** Decide whether to review the [5A-06 package evidence](evidence/5a/5a-06-package-provenance.md) and explicitly close the blocker before CI artifact/draft-release packaging (`5C-05`), or keep it open during Gate 5C so all signed APKs stay strictly local and `5C-05` verifies workflow/packaging locally without uploading APKs.
-2. **Release keystore ownership and backup:** Confirm the owner will generate, retain, and back up the Android release keystore outside the repository (never committed or logged), complete the backup-readability drill, and provide only the public signing certificate SHA-256 fingerprint for repository verification (and Actions secrets only if CI signing is enabled).
-3. **Canonical APK asset name and upgrade version pair:** Approve `Zownload_<version>_arm64-v8a.apk` as the single canonical Android release asset name (matching `Zownload_<version>_amd64.deb` / `Zownload_<version>_aarch64.dmg` and consumed by `src-tauri/src/app_update.rs`), and approve an unpublished lower/candidate version pair for same-key upgrade testing (proposed: `0.0.3` / `versionCode 3` -> `0.0.4` / `versionCode 4`, keeping `src-tauri/tauri.conf.json` at `0.0.4` and leaving published releases untouched).
-4. **Minimum Android SDK vs API 29+ Downloads behavior:** Gate 5B confirmed MediaStore public Downloads requires Android 10 (API 29+), whereas `src-tauri/tauri.conf.json` and `src-tauri/gen/android/app/build.gradle.kts` currently keep `minSdk = 24`. Confirm whether to keep `minSdk = 24` with documented API 29+ Downloads limits (deferred to Phase 6 / `PROJECT.md` NFR-09 cleanup) or raise `minSdk` to `29` before signing release APKs.
+1. **5A-06 distribution blocker kept open during Gate 5C:** Keep the [5A-06 package provenance](evidence/5a/5a-06-package-provenance.md) distribution blocker open during Gate 5C so all signed APKs stay strictly local and `5C-05` verifies workflow, allowlist, and provenance locally with no CI artifact uploads or draft-release APK attachments.
+2. **Release keystore ownership and backup confirmed:** The owner will generate, retain, and back up the Android release keystore outside the repository (never committed or logged), complete the backup-readability drill, and provide only the public signing certificate SHA-256 fingerprint for repository verification (and Actions secrets only if CI signing is enabled later).
+3. **Canonical APK asset name and upgrade version pair approved:** Use `Zownload_<version>_arm64-v8a.apk` as the single canonical Android release asset name (matching `Zownload_<version>_amd64.deb` / `Zownload_<version>_aarch64.dmg` and consumed by `src-tauri/src/app_update.rs`), and use the unpublished same-key test pair `0.0.3` (`versionCode 3`) -> `0.0.4` (`versionCode 4`), keeping `src-tauri/tauri.conf.json` at `0.0.4` and leaving published releases untouched.
+4. **Minimum Android SDK confirmed:** Keep `minSdk = 24` with the documented Android 10 / API 29+ MediaStore Downloads limitation (deferred to Phase 6 / `PROJECT.md` NFR-09 cleanup).
 
 ### Accepted constraints
 
@@ -38,9 +38,9 @@ Local-only signed release APKs may be built and tested on the owner's physical d
 
 ### Budget and dependencies
 
-Proposed budget: **six tasks (`5C-01` through `5C-06`)**, each planned as one roughly 30-minute session (about three planned hours). Keystore backup drills, release R8/NDK builds, and physical-device upgrade runs can extend elapsed time. This estimate is not a time guarantee.
+Approved budget: **six tasks (`5C-01` through `5C-06`)**, each planned as one roughly 30-minute session (about three planned hours). Keystore backup drills, release R8/NDK builds, and physical-device upgrade runs can extend elapsed time. This estimate is not a time guarantee.
 
-Prerequisites before `5C-04`: owner-provided physical `arm64-v8a` Android 15 (API 35) device (`CUBOT P90` used in Gate 5B; `OnePlus BE2011` API 29 optional for regression) and an owner-provisioned release keystore with a verified offline backup.
+Prerequisites before `5C-04`: any owner-provided physical `arm64-v8a` Android 10+ (API 29+) device (for example `OnePlus BE2011` API 29 or `CUBOT P90` API 35) and an owner-provisioned release keystore with a verified offline backup.
 
 Stop for owner review if any task would require new contract fields, a new dependency, a `minSdk` change not approved above, a licensing change, or an architecture change.
 
@@ -51,21 +51,22 @@ Gate 5C verification cases (`scripts/gate-5c/verify.ps1`) are added by their own
 - **V0 (`5C-01` plan):** resolve every changed relative Markdown link, verify `docs/STATE.md` stays at or below 70 lines, run `git diff --check`, and, after staging, run `git diff --cached --check`.
 - **V1 (`5C-02` signed release APK and keystore backup):** confirm the owner keystore backup drill record (public SHA-256 fingerprint only, zero secrets in repo/logs); build the signed `arm64-v8a` release APK (`tauri android build --apk --target aarch64 --ci`); verify `apksigner verify` matches the pinned certificate SHA-256 fingerprint; confirm `lib/` contains only `arm64-v8a`, zero `.aab` exists, 5A-06 payload hashes match inside the release APK, R8 keep rules are present, and record release APK size in bytes. Command: `powershell -NoProfile -File scripts/gate-5c/verify.ps1 -Case release-apk`.
 - **V2 (`5C-03` Android app-update discovery and link handoff):** run `npm run check:contracts`, `npm run build`, `npm run test:ui`, `cargo fmt --check --manifest-path src-tauri/Cargo.toml`, `cargo test --manifest-path src-tauri/Cargo.toml`, and focused Android Rust/Kotlin/UI update tests verifying 24h throttle, stable-only semver comparison, exact `Zownload_<version>_arm64-v8a.apk` selection, draft/prerelease/wrong-ABI/duplicate/untrusted-URL rejection, `Intent.ACTION_VIEW` handoff, and Android **Download new APK** en/es labels without desktop regression. Command: `powershell -NoProfile -File scripts/gate-5c/verify.ps1 -Case app-update`.
-- **V3 (`5C-04` physical-device clean install, release runtime, and same-key upgrade):** on a physical `arm64-v8a` Android 15 device, clean-install the signed lower-version release APK (`0.0.3` / `versionCode 3`), verify the R8 release runtime (single download to MediaStore Downloads + foreground service + persisted history/settings), verify FR-76 update notice and **Download new APK** browser handoff against a controlled fixture, perform an in-place upgrade to the signed candidate APK (`0.0.4` / `versionCode 4`) signed with the same keystore, and verify upgraded version, persisted data survival, and post-upgrade download. Record device/API/ABI, both APK SHA-256 hashes, signing certificate fingerprint, sizes, outcomes, and limits. Command: `powershell -NoProfile -File scripts/gate-5c/verify.ps1 -Case device-upgrade`.
-- **V4 (`5C-05` release workflow and allowlist guard):** run workflow/helper unit tests proving the allowlist accepts only `Zownload_<version>_arm64-v8a.apk`, rejects `.aab`, extra ABIs, wrong signing fingerprint, or mismatched engine payload hashes, and leaves desktop assets/`latest.json` untouched. While the 5A-06 blocker is open, verify locally without uploading APKs; if the owner closes 5A-06, verify draft-release assembly on an owner-created unpublished draft without publishing. Command: `powershell -NoProfile -File scripts/gate-5c/verify.ps1 -Case release-workflow`.
+- **V3 (`5C-04` physical-device clean install, release runtime, and same-key upgrade):** on any physical `arm64-v8a` Android 10+ (API 29+) device (for example `OnePlus BE2011` API 29 or `CUBOT P90` API 35), clean-install the signed lower-version release APK (`0.0.3` / `versionCode 3`), verify the R8 release runtime (single download to MediaStore Downloads + foreground service + persisted history/settings), verify FR-76 update notice and **Download new APK** browser handoff against a controlled fixture, perform an in-place upgrade to the signed candidate APK (`0.0.4` / `versionCode 4`) signed with the same keystore, and verify upgraded version, persisted data survival, and post-upgrade download. Record device/API/ABI, both APK SHA-256 hashes, signing certificate fingerprint, sizes, outcomes, and limits. Command: `powershell -NoProfile -File scripts/gate-5c/verify.ps1 -Case device-upgrade`.
+- **V4 (`5C-05` release workflow and allowlist guard):** run workflow/helper unit tests proving the allowlist accepts only `Zownload_<version>_arm64-v8a.apk`, rejects `.aab`, extra ABIs, wrong signing fingerprint, or mismatched engine payload hashes, and leaves desktop assets/`latest.json` untouched. Because the 5A-06 blocker stays open during Gate 5C, verify workflow and packaging locally without uploading APKs to CI artifacts or draft releases. Command: `powershell -NoProfile -File scripts/gate-5c/verify.ps1 -Case release-workflow`.
 - **V5 (`5C-06` docs, compliance, and checkpoint):** verify `README.md` Android install instructions match `PROJECT.md:307`, verify AC-20/AC-22/AC-23/AC-36 Android evidence links and release APK size record, run `git diff --check`, and confirm no secret or APK is tracked. Command: `powershell -NoProfile -File scripts/gate-5c/verify.ps1 -Case checkpoint`.
 
 ## Tasks
 
-Each task uses its own `task-<id>` branch, work commit, separate `docs/STATE.md` commit, and PR. Tasks `5C-02` and `5C-03` are independent after `5C-01` is accepted; `5C-04` and `5C-05` depend on both `5C-02` and `5C-03`; `5C-06` depends on `5C-02` through `5C-05`. Do not start implementation until the owner accepts this plan, budget checkpoint, and four owner decisions.
+Each task uses its own `task-<id>` branch, work commit, separate `docs/STATE.md` commit, and PR. Tasks `5C-02` and `5C-03` are independent now that `5C-01` is accepted; `5C-04` and `5C-05` depend on both `5C-02` and `5C-03`; `5C-06` depends on `5C-02` through `5C-05`.
 
-### 5C-01 — Gate 5C plan, budget, and owner decisions
+### 5C-01 — Gate 5C plan, budget, and owner decisions — ACCEPTED 2026-11-28
 
 - Goal: record Gate 5B acceptance posture and prepare this scoped Gate 5C plan, verification matrix, budget, and owner decision checklist.
 - Files to touch: `docs/gates/gate-5c.md`, `docs/STATE.md`.
 - Read: `PROJECT.md:180-211,228-233,289-308,341-358,618-629,630-645,646-693,734-745,787-793`; `docs/STATE.md`; `docs/gates/evidence/5b/checkpoint.md`; `docs/gates/evidence/5a/5a-06-package-provenance.md`.
-- Dependencies: Gate 5B acceptance (received 2026-11-28). No implementation begins until the owner accepts this plan and resolves the four decisions.
+- Dependencies: Gate 5B acceptance (received 2026-11-28).
 - Acceptance: V0 passes; relative Markdown links resolve; `docs/STATE.md` remains at or below 70 lines; no source, workflow, dependency, binary, or public contract files change.
+- Result: Owner accepted the Gate 5C plan, six-session budget checkpoint, and all four decisions on 2026-11-28.
 - Exact verification command: `git diff --check`.
 
 ### 5C-02 — Keystore backup procedure, Gradle signing, R8 rules, and signed arm64 APK build
@@ -88,10 +89,10 @@ Each task uses its own `task-<id>` branch, work commit, separate `docs/STATE.md`
 
 ### 5C-04 — Physical-device clean install, release-build smoke, and same-key upgrade
 
-- Goal: prove clean installation, R8 release runtime behavior, FR-76 update link handoff, and in-place upgrade over an older release APK signed with the same keystore on a physical `arm64-v8a` device.
+- Goal: prove clean installation, R8 release runtime behavior, FR-76 update link handoff, and in-place upgrade over an older release APK signed with the same keystore on any physical `arm64-v8a` Android 10+ (API 29+) device.
 - Files to touch: focused release fixes if needed, `scripts/gate-5c/`, `docs/gates/evidence/5c/`.
 - Read: `PROJECT.md:289-308,630-645,673-684,787-793`; `5C-02` and `5C-03` evidence.
-- Dependencies: `5C-02` and `5C-03`; owner-provided physical Android 15 `arm64-v8a` device and approved upgrade version pair.
+- Dependencies: `5C-02` and `5C-03`; any owner-provided physical `arm64-v8a` Android 10+ (API 29+) device (for example `OnePlus BE2011` API 29 or `CUBOT P90` API 35) and approved upgrade version pair.
 - Acceptance: V3 passes; clean install, MediaStore single download, FR-76 browser handoff, same-key upgrade preserving persisted data, and post-upgrade download pass with device/hash/size evidence recorded.
 - Exact verification command: `powershell -NoProfile -File scripts/gate-5c/verify.ps1 -Case device-upgrade`.
 
@@ -100,7 +101,7 @@ Each task uses its own `task-<id>` branch, work commit, separate `docs/STATE.md`
 - Goal: add the Android release CI workflow and allowlist/provenance guard enforcing one signed `Zownload_<version>_arm64-v8a.apk`, matching certificate fingerprint, and verified 5A-06 payloads without disturbing desktop artifacts or `latest.json`.
 - Files to touch: `.github/workflows/android-release.yml`, `scripts/gate-5c/`, `docs/toolchain.md`, `docs/gates/evidence/5c/`.
 - Read: `PROJECT.md:289-308,618-629,630-645,673-684,787-793`; `.github/workflows/macos-release.yml`; `5C-02` and `5C-03` evidence; consult current GitHub Actions and Tauri Android CI documentation through Context7 before workflow changes.
-- Dependencies: `5C-02` and `5C-03`. Respects the 5A-06 distribution blocker: runs local-only validation without APK uploads unless the owner explicitly closes 5A-06 first.
+- Dependencies: `5C-02` and `5C-03`. Because the 5A-06 distribution blocker stays open during Gate 5C, this task runs local-only validation with no APK uploads to CI artifacts or draft releases.
 - Acceptance: V4 passes; allowlist accepts only `Zownload_<version>_arm64-v8a.apk`, rejects `.aab`/extra ABIs/wrong cert/mismatched payload hashes, preserves desktop assets/`latest.json`, and keeps signing secrets out of logs and repo.
 - Exact verification command: `powershell -NoProfile -File scripts/gate-5c/verify.ps1 -Case release-workflow`.
 
