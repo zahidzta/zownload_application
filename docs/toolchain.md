@@ -878,3 +878,24 @@ native extension modules, is in `assets/python-runtime.zip`. The 5A-07 provider
 extracts that archive to app-private storage. The package verifier compares
 every ZIP member hash and every direct native library against the manifest,
 checks the ABI allowlist, and rejects the old 0.18.1 package payloads.
+
+## 5C-02 Android release signing, R8, and keystore backup
+
+Release builds (`npm run android:release`, invoking `tauri android build --apk --target aarch64 --ci`) use AGP `9.3.1` R8 optimization (`optimization { enable = true }`) with `src-tauri/gen/android/app/proguard-rules.pro` keeping `@TauriPlugin`, `@Command`, `@InvokeArg`, `MainActivity`, `AndroidEnginePlugin`, `NativePythonBridge`, `DownloadForegroundService`, `MediaStoreOutputKt`, and JNI native methods.
+
+Context7 MCP was unavailable in this session; AGP 9 R8 / `signingConfigs` / Tauri Android CLI behavior was verified against official documentation and the installed Corretto `21.0.11.10.1` + AGP `9.3.1` + SDK `36.0.0` toolchain.
+
+Gradle resolves release signing credentials in this order without logging secrets:
+
+1. `ZOWNLOAD_ANDROID_KEYSTORE_PATH`, `ZOWNLOAD_ANDROID_KEYSTORE_PASSWORD`, `ZOWNLOAD_ANDROID_KEY_ALIAS`, `ZOWNLOAD_ANDROID_KEY_PASSWORD`
+2. `ZOWNLOAD_ANDROID_SIGNING_PROPERTIES`
+3. `~/zownload-signing/signing.properties`
+4. Ignored `src-tauri/gen/android/keystore.properties`
+
+Only the public signing certificate SHA-256 fingerprint (`b2260319c0cad655bc1e13646005569966ba28ef307c685182fecdd85ab1d86b`) is recorded in `scripts/gate-5c/release-config.json`.
+
+### Keystore backup and readability drill procedure
+
+1. Store the PKCS12 keystore (`zownload-release.keystore`) and its credentials (`signing.properties`) exclusively outside the repository (e.g., `%USERPROFILE%\zownload-signing\` plus an encrypted offline backup medium such as an encrypted USB drive or password-manager vault).
+2. Perform a backup readability drill from the offline copy before any public distribution: copy the backup keystore to a temporary directory and verify it with `keytool -list -v -keystore <backup-copy> -alias zownload-release`, confirming the certificate SHA-256 fingerprint matches `B2:26:03:19:C0:CA:D6:55:BC:1E:13:64:60:05:56:99:66:BA:28:EF:30:7C:68:51:82:FE:CD:D8:5A:B1:D8:6B`, then remove the temporary copy.
+3. All future Android release APKs must be signed with this same keystore; losing or changing it breaks in-place upgrades (`5C-04`).

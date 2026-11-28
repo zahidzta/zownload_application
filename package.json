@@ -17,7 +17,8 @@
     "verify:foundation": "powershell -NoProfile -File scripts/verify-foundation.ps1",
     "preview": "vite preview",
     "tauri": "tauri",
-    "android:debug": "tauri android build --debug --apk --target aarch64 --ci"
+    "android:debug": "tauri android build --debug --apk --target aarch64 --ci",
+    "android:release": "tauri android build --apk --target aarch64 --ci"
   },
   "dependencies": {
     "@tauri-apps/api": "2.12.0",

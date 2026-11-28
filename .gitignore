@@ -25,3 +25,10 @@ work/engine/
 work/android/
 src-tauri/resources/windows-engine/
 src-tauri/resources/macos-engine/
+
+# Android release signing secrets
+*.keystore
+*.jks
+*.p12
+signing.properties
+src-tauri/gen/android/keystore.properties

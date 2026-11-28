@@ -1,4 +1,6 @@
+import java.io.File
 import java.util.Properties
+import org.gradle.api.GradleException
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
@@ -13,6 +15,68 @@ val tauriProperties = Properties().apply {
     if (propFile.exists()) {
         propFile.inputStream().use { load(it) }
     }
+}
+
+fun loadReleaseSigningProperties(): Properties? {
+    val envStoreFile = System.getenv("ZOWNLOAD_ANDROID_KEYSTORE_PATH")?.trim().orEmpty()
+    val envStorePassword = System.getenv("ZOWNLOAD_ANDROID_KEYSTORE_PASSWORD")
+    val envKeyAlias = System.getenv("ZOWNLOAD_ANDROID_KEY_ALIAS")?.trim().orEmpty()
+    val envKeyPassword = System.getenv("ZOWNLOAD_ANDROID_KEY_PASSWORD")
+    if (
+        envStoreFile.isNotEmpty() &&
+        !envStorePassword.isNullOrEmpty() &&
+        envKeyAlias.isNotEmpty() &&
+        !envKeyPassword.isNullOrEmpty()
+    ) {
+        return Properties().apply {
+            setProperty("storeFile", envStoreFile)
+            setProperty("storePassword", envStorePassword)
+            setProperty("keyAlias", envKeyAlias)
+            setProperty("keyPassword", envKeyPassword)
+        }
+    }
+
+    val candidates = buildList {
+        System.getenv("ZOWNLOAD_ANDROID_SIGNING_PROPERTIES")?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            add(File(it))
+        }
+        System.getProperty("user.home")?.takeIf { it.isNotBlank() }?.let { home ->
+            add(File(home, "zownload-signing/signing.properties"))
+        }
+        add(rootProject.file("keystore.properties"))
+    }
+    for (candidate in candidates) {
+        if (candidate.isFile) {
+            return Properties().apply {
+                candidate.inputStream().use { load(it) }
+            }
+        }
+    }
+    return null
+}
+
+val releaseSigningProperties = loadReleaseSigningProperties()
+val releaseStorePath = releaseSigningProperties?.getProperty("storeFile")?.trim().orEmpty()
+val releaseStorePassword = releaseSigningProperties?.getProperty("storePassword").orEmpty()
+val releaseKeyAlias = releaseSigningProperties?.getProperty("keyAlias")?.trim().orEmpty()
+val releaseKeyPassword = releaseSigningProperties?.getProperty("keyPassword").orEmpty()
+val releaseKeystoreFile = releaseStorePath.takeIf { it.isNotEmpty() }?.let { path ->
+    val direct = File(path)
+    if (direct.isAbsolute) direct else rootProject.file(path)
+}
+val hasReleaseSigning = releaseKeystoreFile?.isFile == true &&
+    releaseStorePassword.isNotEmpty() &&
+    releaseKeyAlias.isNotEmpty() &&
+    releaseKeyPassword.isNotEmpty()
+
+if (
+    gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) } &&
+    !hasReleaseSigning
+) {
+    throw GradleException(
+        "Android release signing is not configured. Provide ZOWNLOAD_ANDROID_KEYSTORE_* env vars, " +
+            "ZOWNLOAD_ANDROID_SIGNING_PROPERTIES, ~/zownload-signing/signing.properties, or ignored keystore.properties."
+    )
 }
 
 android {
@@ -32,6 +96,16 @@ android {
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = releaseKeystoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
@@ -46,6 +120,9 @@ android {
             }
         }
         getByName("release") {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             optimization {
                enable = true
             }
