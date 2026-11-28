@@ -2,18 +2,10 @@
 
 ## Current checkpoint and next task
 
-- **Checkpoint:** Gate 3C was accepted on 2026-11-02, Gate 4A on 2026-11-12, Gate 4B on 2026-11-22, and Gate 5A on 2026-11-25; see the [Gate 3C checkpoint](gates/evidence/3c/checkpoint.md), [Gate 4A checkpoint](gates/evidence/4a/checkpoint.md), [Gate 4B checkpoint](gates/evidence/4b/checkpoint.md), and [Gate 5A checkpoint](gates/evidence/5a/checkpoint.md). `app-v0.0.1` remains an unchanged draft; stable `app-v0.0.2` remains the Linux update-review candidate.
+- **Checkpoint:** Gate 3C was accepted on 2026-11-02, Gate 4A on 2026-11-12, Gate 4B on 2026-11-22, Gate 5A on 2026-11-25, and Gate 5B on 2026-11-28; see the [Gate 3C checkpoint](gates/evidence/3c/checkpoint.md), [Gate 4A checkpoint](gates/evidence/4a/checkpoint.md), [Gate 4B checkpoint](gates/evidence/4b/checkpoint.md), [Gate 5A checkpoint](gates/evidence/5a/checkpoint.md), and [Gate 5B checkpoint](gates/evidence/5b/checkpoint.md). `app-v0.0.1` remains an unchanged draft; stable `app-v0.0.2` remains the Linux update-review candidate.
 - **Gate 5A plan:** Accepted by the owner on 2026-11-22, including its budget checkpoint. The owner selected CPython `3.14.10` for Android; the traceable runtime build is complete.
-- **Gate 5B plan:** Owner accepted the storage/lifecycle scope and eight-session budget on 2026-11-25; [plan](gates/gate-5b.md).
-- **Next task:** Gate 5B checkpoint awaits explicit owner acceptance before starting Gate 5C; see the [Gate 5B checkpoint](gates/evidence/5b/checkpoint.md).
-- **Completed 5B-01:** Recorded Gate 5A acceptance and drafted/recorded Gate 5B plan approval; commits `f72b580`, `878079f`; [plan](gates/gate-5b.md) and [checkpoint](gates/evidence/5a/checkpoint.md).
-- **Completed 5B-02:** Published single MP3/MP4 outputs to Downloads with numbered collisions and failed-row cleanup; commit `c3d4368`; [evidence](gates/evidence/5b/5b-02-mediastore-single.md).
-- **Completed 5B-03:** Implemented MediaStore pending-ZIP output, Stored entry CRC/central-directory recovery, and cache cleanup (`mediastore-zip`, `mediastore-single` pass on `BE2011`); commit `b022fdd`; [evidence](gates/evidence/5b/5b-03-mediastore-zip.md).
-- **Completed 5B-04:** Replaced spike service with stateless `dataSync` `DownloadForegroundService` (progress-only notification, zero actions; `foreground-service` passes on `BE2011`); commit `b022fdd`; [evidence](gates/evidence/5b/5b-04-foreground-service.md).
-- **Completed 5B-05:** Paused queue on recents removal and restored interrupted downloads paused with `.part` preservation across process death (`lifecycle-recovery` passes on `BE2011`); commit `b022fdd`; [evidence](gates/evidence/5b/5b-05-lifecycle-recovery.md).
-- **Completed 5B-06:** Hardened Activity-recreation plugin/UI recovery, MediaStore collision fallback, and Home continuation (`home-and-recreation` passes on `BE2011`); commit `13e02a7`; [evidence](gates/evidence/5b/5b-06-home-and-recreation.md).
-- **Completed 5B-07:** Handled `onTimeout` with detached pause notification and `.part` preservation; AC-35 passes on physical Android 15 `CUBOT P90` (API 35) plus API 29 regression (`foreground-timeout`); commits `b022fdd`, `3818ac2`; [evidence](gates/evidence/5b/5b-07-foreground-timeout.md).
-- **Completed 5B-08:** Fixed flat-playlist analysis and passed all seven `device-acceptance` suites + bounded-storage large-playlist proof on Android 15 `CUBOT P90`; commit `e8032e6`; [evidence](gates/evidence/5b/5b-08-device-acceptance.md) and [checkpoint](gates/evidence/5b/checkpoint.md).
+- **Gate 5B plan:** Accepted on 2026-11-25; Gate 5B accepted on 2026-11-28; [plan](gates/gate-5b.md) and [task evidence](gates/evidence/5b/tasks.md).
+- **Next task:** 5C-01 — Plan and budget for signed Android APK release (`Gate 5C`), noting the separate 5A-06 Android distribution blocker remains open.
 - **Completed 5A-01:** Documented the Android engine scope, source/build/notice hard gate, task sequence, and budget checkpoint; commit `d32d5cb`; [Gate 5A plan](gates/gate-5a.md).
 - **Completed 5A-02:** Approved CPython source/JNI strategy and pinned its sources, dependencies, patches, and toolchain; commit `ed15956`; [decision and lock evidence](gates/evidence/5a/python-runtime-decision.md).
 - **Completed 5A-03:** Built locked CPython 3.14.10 with yt-dlp/EJS for arm64; work commit `3b34df2`; [runtime build evidence](gates/evidence/5a/5a-03-cpython-runtime.md).
@@ -45,6 +37,7 @@
 - 4A — accepted by owner 2026-11-12; [checkpoint](gates/evidence/4a/checkpoint.md) and [task evidence](gates/evidence/4a/tasks.md).
 - 4B — accepted by owner 2026-11-22; [checkpoint](gates/evidence/4b/checkpoint.md) and [task evidence](gates/evidence/4b/tasks.md).
 - 5A — accepted by owner 2026-11-25; [checkpoint](gates/evidence/5a/checkpoint.md).
+- 5B — accepted by owner 2026-11-28; [checkpoint](gates/evidence/5b/checkpoint.md) and [task evidence](gates/evidence/5b/tasks.md).
 
 ## Standing decisions
 
