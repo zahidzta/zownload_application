@@ -5,12 +5,14 @@
 
 ## Status
 
-Proposed for **explicit owner acceptance** on 2026-11-28 against
+**Accepted by the owner on 2026-11-28** against
 [Gate 5B](../../gate-5b.md) and `PROJECT.md:156-168,180-195,630-645,646-693,787-793`.
 All seven Gate 5B device suites (`5B-02` through `5B-08`) passed in one integrated
 run on the physical Android 15 (`API 35`, `arm64-v8a`) `CUBOT P90` device
 (`serial=P90260624026832`) after fixing Android flat-playlist analysis in
-`engine_runner.py`.
+`engine_runner.py`. Gate 5C planning may proceed; the separate [5A-06 Android
+distribution blocker](../5a/5a-06-package-provenance.md) remains open pending
+explicit owner review.
 
 ## Acceptance criteria review
 
@@ -33,4 +35,4 @@ run on the physical Android 15 (`API 35`, `arm64-v8a`) `CUBOT P90` device
 - Loopback HTTP RSS fixtures (`GPL-3.0-or-later` synthesized silent MP3 frames), debug APK, and ADB/instrumentation lifecycle triggers apply as detailed in [5B-08](5b-08-device-acceptance.md).
 - **MediaTek DuraSpeed:** Aggressive OEM background restriction on `CUBOT P90` suppressed `SandboxedProcessService0` after `am force-stop` until `com.zownload.app` was added to DuraSpeed's allowlist.
 - **API 24–28 Downloads output** remains unresolved (MediaStore Downloads requires Android 10 / API 29+).
-- **Android distribution blocker remains open:** Accepting Gate 5B authorizes planning for Gate 5C (`task-5c-*`) only after explicit owner acceptance and does **not** close the separate [5A-06 package provenance review](../5a/5a-06-package-provenance.md) or authorize sharing any Android APK/build.
+- **Android distribution blocker remains open:** Gate 5B was accepted by the owner on 2026-11-28, authorizing Gate 5C planning (`5C-01`), and does **not** close the separate [5A-06 package provenance review](../5a/5a-06-package-provenance.md) or authorize sharing any Android APK/build.
