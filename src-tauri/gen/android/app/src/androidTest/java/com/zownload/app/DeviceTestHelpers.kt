@@ -64,11 +64,19 @@ internal object DeviceTestHelpers {
 
     fun awaitBridge(instrumentation: Instrumentation, webView: WebView) {
         val deadline = SystemClock.elapsedRealtime() + 45_000
-        while (
-            SystemClock.elapsedRealtime() < deadline &&
-            evaluate(instrumentation, webView, "typeof window.__TAURI_INTERNALS__?.invoke") != "function"
-        ) {
-            Thread.sleep(100)
+        while (SystemClock.elapsedRealtime() < deadline) {
+            var currentUrl: String? = null
+            instrumentation.runOnMainSync { currentUrl = webView.url }
+            if (!currentUrl.isNullOrBlank()) {
+                val probe = tryEvaluate(
+                    instrumentation,
+                    webView,
+                    "typeof window.__TAURI_INTERNALS__?.invoke",
+                    timeoutMs = 5_000,
+                )
+                if (probe == "function") return
+            }
+            Thread.sleep(150)
         }
         assertEquals(
             "Tauri invoke bridge did not load",
@@ -107,17 +115,25 @@ internal object DeviceTestHelpers {
         return result.removePrefix("OK:")
     }
 
-    fun evaluate(instrumentation: Instrumentation, view: WebView, script: String): String {
+    fun evaluate(instrumentation: Instrumentation, view: WebView, script: String): String =
+        tryEvaluate(instrumentation, view, script, timeoutMs = 20_000)
+            ?: throw AssertionError("WebView JavaScript callback timed out")
+
+    private fun tryEvaluate(
+        instrumentation: Instrumentation,
+        view: WebView,
+        script: String,
+        timeoutMs: Long,
+    ): String? {
         val latch = CountDownLatch(1)
-        val answer = AtomicReference("")
+        val answer = AtomicReference<String?>(null)
         instrumentation.runOnMainSync {
             view.evaluateJavascript(script) { value ->
                 answer.set((JSONTokener(value).nextValue() as? String).orEmpty())
                 latch.countDown()
             }
         }
-        assertTrue("WebView JavaScript callback timed out", latch.await(15, TimeUnit.SECONDS))
-        return answer.get()
+        return if (latch.await(timeoutMs, TimeUnit.MILLISECONDS)) answer.get() else null
     }
 
     fun queue(instrumentation: Instrumentation, view: WebView): List<JSONObject> =

@@ -8,6 +8,7 @@ import android.app.Application
 import android.app.Notification
 import android.content.Intent
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
@@ -143,11 +144,13 @@ class HomeAndRecreationProductionDeviceTest {
 
             // Return to foreground and verify clean completion to History & MediaStore Downloads.
             instrumentation.uiAutomation.executeShellCommand("input keyevent 224").close()
-            context.startActivity(
-                Intent(context, MainActivity::class.java).addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                )
+            instrumentation.uiAutomation.executeShellCommand("wm dismiss-keyguard").close()
+            val launch = instrumentation.uiAutomation.executeShellCommand(
+                "am start -n com.zownload.app/.MainActivity -f 0x34000000"
             )
+            val launchOutput = ParcelFileDescriptor.AutoCloseInputStream(launch)
+                .bufferedReader().use { it.readText() }
+            assertTrue("Could not bring MainActivity back: $launchOutput", launchOutput.contains("Starting:"))
             val resumeFocusDeadline = SystemClock.elapsedRealtime() + 15_000
             var returnedToForeground = false
             while (SystemClock.elapsedRealtime() < resumeFocusDeadline) {

@@ -122,10 +122,12 @@ def watch_cancel(cancel_path: str, stop_event: threading.Event) -> threading.Thr
 def analyze(request: dict[str, object], cancel_path: str) -> dict[str, object]:
     import yt_dlp
 
+    options = engine_options(request)
+    options["extract_flat"] = "in_playlist"
     stop_event = threading.Event()
     watcher = watch_cancel(cancel_path, stop_event)
     try:
-        with yt_dlp.YoutubeDL(engine_options(request)) as downloader:
+        with yt_dlp.YoutubeDL(options) as downloader:
             info = downloader.extract_info(str(request["url"]), download=False)
     finally:
         stop_event.set()
