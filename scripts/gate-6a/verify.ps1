@@ -3,7 +3,7 @@
 
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('a11y', 'diagnostics', 'performance', 'i18n', 'visuals-device')]
+    [ValidateSet('a11y', 'diagnostics', 'performance', 'i18n', 'visuals-device', 'checkpoint')]
     [string]$Case
 )
 
@@ -454,4 +454,72 @@ elseif ($Case -eq 'visuals-device') {
     }
 
     Write-Output 'PASS: Gate 6A V5 visual asset audit, responsive en/es consistency, and physical-device evidence checks passed.'
+}
+elseif ($Case -eq 'checkpoint') {
+    $projectLines = @(Get-Content -LiteralPath (Join-Path $root 'PROJECT.md') -Encoding UTF8)
+    $projectText = $projectLines -join "`n"
+    $indexText = Get-Content -LiteralPath (Join-Path $root 'docs\PROJECT-INDEX.md') -Raw -Encoding UTF8
+
+    Assert-True ($indexText -match "current $($projectLines.Count)-line ``PROJECT\.md``") `
+        "docs/PROJECT-INDEX.md line count does not match PROJECT.md ($($projectLines.Count) lines)."
+
+    Assert-True ($projectText -match 'CPython 3\.14\.10 \(JNI\)') 'PROJECT.md must reflect CPython 3.14.10 (JNI) in D-09.'
+    Assert-True ($projectText -match 'OpenDocumentTree') 'PROJECT.md must reflect Android SAF OpenDocumentTree in FR-53/D-29.'
+    Assert-True ($projectText -match 'API 29\+ required for MediaStore public Downloads \+ SAF folder output') `
+        'PROJECT.md NFR-09 must reflect minSdk 24 packaging with API 29+ MediaStore + SAF.'
+    Assert-True ($projectText -match 'FR-62 \| Developer information section \(author `zahidzta`') `
+        'PROJECT.md FR-62 must reflect confirmed Developer information details.'
+    Assert-True ($projectText -notmatch 'Content \[PENDING\]|developerPlaceholder') `
+        'PROJECT.md still contains unaligned FR-62 pending content.'
+
+    # Spot-check key section headings against docs/PROJECT-INDEX.md
+    Assert-True ($projectLines[95] -eq '## 5. Functional requirements') 'PROJECT.md line 96 heading shifted.'
+    Assert-True ($projectLines[195] -eq '## 6. Non-functional requirements') 'PROJECT.md line 196 heading shifted.'
+    Assert-True ($projectLines[358] -eq '## 11. Technical decisions made') 'PROJECT.md line 359 heading shifted.'
+    Assert-True ($projectLines[645] -eq '## 19. Acceptance criteria') 'PROJECT.md line 646 heading shifted.'
+    Assert-True ($projectLines[693] -eq '## 20. Open questions and pending decisions') 'PROJECT.md line 694 heading shifted.'
+
+    $statePath = Join-Path $root 'docs\STATE.md'
+    $stateLines = @(Get-Content -LiteralPath $statePath -Encoding UTF8)
+    Assert-True ($stateLines.Count -le 70) "docs/STATE.md exceeds 70 lines ($($stateLines.Count))."
+    $stateWords = ([regex]::Matches(($stateLines -join ' '), '\S+')).Count
+    Assert-True ($stateWords -le 1550) "docs/STATE.md exceeds word budget ($stateWords words)."
+
+    $markdownTargets = @(
+        (Join-Path $root 'docs\STATE.md'),
+        (Join-Path $root 'docs\gates\gate-6a.md'),
+        (Join-Path $root 'docs\gates\evidence\6a\checkpoint.md'),
+        (Join-Path $root 'docs\gates\evidence\6a\tasks.md'),
+        (Join-Path $root 'docs\gates\evidence\6a\6a-02-a11y.md'),
+        (Join-Path $root 'docs\gates\evidence\6a\6a-03-diagnostics-csp.md'),
+        (Join-Path $root 'docs\gates\evidence\6a\6a-04-performance.md'),
+        (Join-Path $root 'docs\gates\evidence\6a\6a-05-i18n.md'),
+        (Join-Path $root 'docs\gates\evidence\6a\6a-06-visuals-device.md')
+    )
+    foreach ($mdFile in $markdownTargets) {
+        Assert-True (Test-Path -LiteralPath $mdFile -PathType Leaf) "Missing Gate 6A doc: $mdFile"
+        $dir = Split-Path -Parent $mdFile
+        $raw = Get-Content -LiteralPath $mdFile -Raw -Encoding UTF8
+        foreach ($match in [regex]::Matches($raw, '\[[^\]]+\]\(([^)]+)\)')) {
+            $target = $match.Groups[1].Value
+            if ($target -match '^(https?://|mailto:|#)') { continue }
+            $rel = ($target -split '#', 2)[0]
+            if ([string]::IsNullOrWhiteSpace($rel)) { continue }
+            $resolved = Join-Path $dir ($rel -replace '/', [IO.Path]::DirectorySeparatorChar)
+            Assert-True (Test-Path -LiteralPath $resolved) "Broken Markdown link in ${mdFile}: $target"
+        }
+    }
+
+    Push-Location $root
+    try {
+        & git diff --check
+        Assert-True ($LASTEXITCODE -eq 0) "git diff --check failed with exit code $LASTEXITCODE."
+        & git diff --cached --check
+        Assert-True ($LASTEXITCODE -eq 0) "git diff --cached --check failed with exit code $LASTEXITCODE."
+    }
+    finally {
+        Pop-Location
+    }
+
+    Write-Output 'PASS: Gate 6A V6 specification alignment, PROJECT-INDEX, links, STATE.md budget, and diff checks passed.'
 }
