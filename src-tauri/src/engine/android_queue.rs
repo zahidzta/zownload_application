@@ -614,7 +614,8 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
         let progress_clock = Arc::clone(&last_report);
         let callback = Arc::new(move |signal: EngineProgress| {
             let now = Instant::now();
-            if signal.status != "postProcessing" {
+            let is_post = signal.status == "postProcessing";
+            if !is_post {
                 if let Ok(mut last) = progress_clock.lock() {
                     if now.duration_since(*last) < PROGRESS_THROTTLE && signal.percent < 100.0 {
                         return;
@@ -634,6 +635,13 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
                 (!signal.title.is_empty()).then_some(signal.title),
                 playlist,
             );
+            // Start the next 200 ms cooldown after SQLite persistence finishes so
+            // slow disk fsyncs on CI/mobile cannot chain unthrottled progress events.
+            if !is_post {
+                if let Ok(mut last) = progress_clock.lock() {
+                    *last = Instant::now();
+                }
+            }
         });
         self.engine
             .download_entry(request, &operation_id, album, callback)

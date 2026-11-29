@@ -436,7 +436,6 @@ impl QueueCoordinator {
                 if !changed_phase && now.duration_since(*last) < PROGRESS_THROTTLE {
                     return;
                 }
-                *last = now;
                 active.phase = ItemStatus::Downloading;
                 item.status = ItemStatus::Downloading;
                 if let Progress::Playlist {
@@ -447,6 +446,7 @@ impl QueueCoordinator {
                 }
                 // Every public playlist event follows its durable progress checkpoint.
                 let _ = self.save(&item);
+                *last = Instant::now();
             }
             single::Observation::PostProcessing => {
                 active.phase = ItemStatus::PostProcessing;
@@ -949,11 +949,12 @@ impl QueueCoordinator {
                 // UI events are capped at five per second; SQLite checkpoints are slower.
                 if phase_changed || now.duration_since(times.1) >= Duration::from_secs(1) {
                     let _ = self.save(&item);
-                    times.1 = now;
-                    times.0 = now;
+                    let finished = Instant::now();
+                    times.1 = finished;
+                    times.0 = finished;
                 } else if now.duration_since(times.0) >= PROGRESS_THROTTLE {
                     (self.emit)(QueueEvent::Updated(item));
-                    times.0 = now;
+                    times.0 = Instant::now();
                 }
             }
             single::Observation::PostProcessing => {
