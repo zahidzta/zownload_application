@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 zahidzta
 
-import { useId } from 'react'
+import { memo, useId } from 'react'
 import { useStore } from 'zustand'
 import type { AnalyzeResult, Format, Quality } from '../../shared/contract'
 import { t, type Locale } from '../i18n'
@@ -35,8 +35,13 @@ function estimatedSize(result: SingleResult, format: Format, quality: Quality, l
   return `~${amount} MB`
 }
 
-export function SinglePreview({ locale, result, flowStore }: SinglePreviewProps) {
-  const { format, selectedQuality, enqueuing, selectQuality, back, enqueue } = useStore(flowStore)
+export const SinglePreview = memo(function SinglePreview({ locale, result, flowStore }: SinglePreviewProps) {
+  const format = useStore(flowStore, (state) => state.format)
+  const selectedQuality = useStore(flowStore, (state) => state.selectedQuality)
+  const enqueuing = useStore(flowStore, (state) => state.enqueuing)
+  const selectQuality = useStore(flowStore, (state) => state.selectQuality)
+  const back = useStore(flowStore, (state) => state.back)
+  const enqueue = useStore(flowStore, (state) => state.enqueue)
   const titleId = useId()
   const qualityId = useId()
   const qualities: Quality[] = format === 'mp3'
@@ -131,4 +136,4 @@ export function SinglePreview({ locale, result, flowStore }: SinglePreviewProps)
       </section>
     </>
   )
-}
+})

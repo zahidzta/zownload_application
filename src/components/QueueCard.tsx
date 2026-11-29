@@ -6,7 +6,7 @@ import type { Locale } from '../i18n'
 import { t } from '../i18n'
 import { Card } from './ui/Card'
 import { Button } from './ui/Button'
-import { useEffect, useRef } from 'react'
+import { memo, useCallback, useEffect, useRef } from 'react'
 
 interface QueueCardProps {
   locale: Locale
@@ -31,61 +31,86 @@ function ProgressBar({ value, label }: { value: number; label: string }) {
   )
 }
 
-export function QueueCard({ locale, items, busyId = null, onPause, onResume, onCancel }: QueueCardProps) {
+interface QueueRowProps {
+  item: QueueItem
+  locale: Locale
+  busy: boolean
+  onPause?: (id: string) => void
+  onResume?: (id: string) => void
+  onCancel?: (id: string) => void
+}
+
+const QueueRow = memo(function QueueRow({ item, locale, busy, onPause, onResume, onCancel }: QueueRowProps) {
+  const title = item.title ?? item.request.url
+  const paused = item.status === 'paused'
+  const canPause = item.status === 'downloading'
+  const canResume = paused
+  const progress = item.progress
+  const value = progress.kind === 'single' ? progress.percent : progress.currentPercent
+  const statusKey = `queue.${item.status}` as const
+  return (
+    <li className="min-w-0 list-none border-t border-border pt-3 first:border-t-0 first:pt-0">
+      <p className="m-0 min-w-0 wrap-break-word text-body font-medium text-text-strong">{title}</p>
+      <div className="mt-1 flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 text-small">
+        <span className={paused ? 'font-medium text-text-strong' : 'text-text'}>{t(locale, statusKey)}</span>
+        <span className="font-medium text-text-strong">
+          {progress.kind === 'single' ? `${percent(progress.percent)}%` : `${progress.done}/${progress.total}`}
+        </span>
+      </div>
+      {progress.kind === 'playlist' && progress.currentTitle && !paused && (
+        <p className="mt-1 mb-0 truncate text-small text-text" title={progress.currentTitle}>{progress.currentTitle}</p>
+      )}
+      {progress.kind === 'playlist' && progress.failed > 0 && (
+        <p className="mt-1 mb-0 text-small text-text">
+          {t(locale, 'queue.failureSummary').replace('{done}', String(progress.done)).replace('{failed}', String(progress.failed))}
+        </p>
+      )}
+      {!paused && <ProgressBar value={value} label={t(locale, 'queue.progressFor').replace('{title}', title)} />}
+      <div className="mt-2 flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+        <Button label={canResume ? t(locale, 'queue.continue') : t(locale, 'queue.stop')}
+          onClick={() => { if (canResume) onResume?.(item.id); else onPause?.(item.id) }}
+          disabled={busy || (!canPause && !canResume) || (canPause && !onPause) || (canResume && !onResume)}
+          className="px-2 text-small text-accent-text" />
+        <Button label={t(locale, 'queue.cancel')} onClick={() => onCancel?.(item.id)}
+          disabled={busy || !onCancel} className="px-2 text-small text-danger" />
+      </div>
+    </li>
+  )
+})
+
+export const QueueCard = memo(function QueueCard({ locale, items, busyId = null, onPause, onResume, onCancel }: QueueCardProps) {
   const cardRef = useRef<HTMLElement>(null)
   const cancelledId = useRef<string | null>(null)
+  const onCancelRef = useRef(onCancel)
+  onCancelRef.current = onCancel
+
   useEffect(() => {
     if (cancelledId.current && !items.some((item) => item.id === cancelledId.current)) {
       cardRef.current?.focus()
       cancelledId.current = null
     }
   }, [items])
+
+  const handleCancel = useCallback((id: string) => {
+    cancelledId.current = id
+    onCancelRef.current?.(id)
+  }, [])
+
+  const busy = busyId !== null
+  const cancelHandler = onCancel ? handleCancel : undefined
+
   return (
     <Card ref={cardRef} title={t(locale, 'queue.title')} tabIndex={-1}
       className="rounded-card border border-border bg-card p-4 lg:min-h-[6.375rem] lg:p-5"
       headingClassName="text-card-title font-medium text-text">
       {items.length === 0 ? <p className="mt-2 mb-0 text-body text-text">{t(locale, 'queue.empty')}</p> : (
         <ul className="mt-3 mb-0 space-y-4 p-0">
-          {items.map((item) => {
-            const title = item.title ?? item.request.url
-            const paused = item.status === 'paused'
-            const canPause = item.status === 'downloading'
-            const canResume = paused
-            const busy = busyId !== null
-            const progress = item.progress
-            const value = progress.kind === 'single' ? progress.percent : progress.currentPercent
-            const statusKey = `queue.${item.status}` as const
-            return (
-              <li key={item.id} className="min-w-0 list-none border-t border-border pt-3 first:border-t-0 first:pt-0">
-                <p className="m-0 min-w-0 wrap-break-word text-body font-medium text-text-strong">{title}</p>
-                <div className="mt-1 flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 text-small">
-                  <span className={paused ? 'font-medium text-text-strong' : 'text-text'}>{t(locale, statusKey)}</span>
-                  <span className="font-medium text-text-strong">
-                    {progress.kind === 'single' ? `${percent(progress.percent)}%` : `${progress.done}/${progress.total}`}
-                  </span>
-                </div>
-                {progress.kind === 'playlist' && progress.currentTitle && !paused && (
-                  <p className="mt-1 mb-0 truncate text-small text-text" title={progress.currentTitle}>{progress.currentTitle}</p>
-                )}
-                {progress.kind === 'playlist' && progress.failed > 0 && (
-                  <p className="mt-1 mb-0 text-small text-text">
-                    {t(locale, 'queue.failureSummary').replace('{done}', String(progress.done)).replace('{failed}', String(progress.failed))}
-                  </p>
-                )}
-                {!paused && <ProgressBar value={value} label={t(locale, 'queue.progressFor').replace('{title}', title)} />}
-                <div className="mt-2 flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
-                  <Button label={canResume ? t(locale, 'queue.continue') : t(locale, 'queue.stop')}
-                    onClick={() => { if (canResume) onResume?.(item.id); else onPause?.(item.id) }}
-                    disabled={busy || (!canPause && !canResume) || (canPause && !onPause) || (canResume && !onResume)}
-                    className="px-2 text-small text-accent-text" />
-                  <Button label={t(locale, 'queue.cancel')} onClick={() => { cancelledId.current = item.id; onCancel?.(item.id) }}
-                    disabled={busy || !onCancel} className="px-2 text-small text-danger" />
-                </div>
-              </li>
-            )
-          })}
+          {items.map((item) => (
+            <QueueRow key={item.id} item={item} locale={locale} busy={busy}
+              onPause={onPause} onResume={onResume} onCancel={cancelHandler} />
+          ))}
         </ul>
       )}
     </Card>
   )
-}
+})

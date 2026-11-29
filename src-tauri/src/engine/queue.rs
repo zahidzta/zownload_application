@@ -30,6 +30,8 @@ pub enum QueueEvent {
 
 type Emit = Arc<dyn Fn(QueueEvent) + Send + Sync>;
 
+const PROGRESS_THROTTLE: Duration = Duration::from_millis(200);
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Intent {
     Run,
@@ -431,7 +433,7 @@ impl QueueCoordinator {
                 let changed_phase = active.phase != ItemStatus::Downloading;
                 let now = Instant::now();
                 let Ok(mut last) = clock.lock() else { return };
-                if !changed_phase && now.duration_since(*last) < Duration::from_millis(200) {
+                if !changed_phase && now.duration_since(*last) < PROGRESS_THROTTLE {
                     return;
                 }
                 *last = now;
@@ -949,7 +951,7 @@ impl QueueCoordinator {
                     let _ = self.save(&item);
                     times.1 = now;
                     times.0 = now;
-                } else if now.duration_since(times.0) >= Duration::from_millis(200) {
+                } else if now.duration_since(times.0) >= PROGRESS_THROTTLE {
                     (self.emit)(QueueEvent::Updated(item));
                     times.0 = now;
                 }
@@ -1268,5 +1270,201 @@ impl QueueCoordinator {
             active.cancel.store(true, Ordering::SeqCst);
         }
         self.supervisor.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contract::{Format, Quality};
+    use crate::persistence::test_path;
+
+    fn test_coordinator(
+        db: Arc<Mutex<Database>>,
+        root: &PathBuf,
+    ) -> (Arc<QueueCoordinator>, Arc<Mutex<Vec<QueueEvent>>>) {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&events);
+        let emit: Emit = Arc::new(move |event| {
+            recorded.lock().unwrap().push(event);
+        });
+        let supervisor = Supervisor::install().unwrap();
+        let coordinator = QueueCoordinator::new(
+            db,
+            None,
+            supervisor,
+            root.join("app_data"),
+            None,
+            root.join("downloads"),
+            emit,
+        );
+        (coordinator, events)
+    }
+
+    #[test]
+    fn single_progress_bursts_are_throttled_to_200ms_and_phase_changes_bypass_throttle() {
+        let db_path = test_path();
+        let root =
+            std::env::temp_dir().join(format!("zownload-q-throttle-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let db = Arc::new(Mutex::new(Database::open_at(&db_path).unwrap()));
+        let (coordinator, events) = test_coordinator(Arc::clone(&db), &root);
+
+        let id = uuid::Uuid::new_v4().to_string();
+        db.lock()
+            .unwrap()
+            .insert_queue_item(&QueueItem {
+                id: id.clone(),
+                request: DownloadRequest {
+                    url: "https://example.com/single".into(),
+                    format: Format::Mp3,
+                    quality: Quality::Audio { bitrate: 128 },
+                    is_playlist: false,
+                },
+                title: Some("Single".into()),
+                thumbnail: None,
+                status: ItemStatus::Queued,
+                progress: Progress::Single { percent: 0.0 },
+                error: None,
+            })
+            .unwrap();
+
+        coordinator.control.lock().unwrap().active = Some(Active {
+            id: id.clone(),
+            cancel: Arc::new(AtomicBool::new(false)),
+            phase: ItemStatus::Queued,
+            intent: Intent::Run,
+        });
+
+        let clock = Mutex::new((
+            Instant::now() - Duration::from_secs(2),
+            Instant::now() - Duration::from_secs(2),
+        ));
+        for i in 1..=40 {
+            coordinator.observe(
+                &id,
+                single::Observation::Downloaded {
+                    bytes: i * 100,
+                    total: 4000,
+                    percent: (i as f64) * 2.0,
+                },
+                &clock,
+            );
+        }
+        assert_eq!(
+            events.lock().unwrap().len(),
+            1,
+            "rapid burst within 200ms should only emit the initial phase-change event"
+        );
+
+        thread::sleep(Duration::from_millis(215));
+        for i in 41..=60 {
+            coordinator.observe(
+                &id,
+                single::Observation::Downloaded {
+                    bytes: i * 100,
+                    total: 6000,
+                    percent: 80.0 + (i - 40) as f64 * 0.5,
+                },
+                &clock,
+            );
+        }
+        assert_eq!(
+            events.lock().unwrap().len(),
+            2,
+            "second burst after 200ms should emit exactly one throttled update"
+        );
+
+        coordinator.observe(&id, single::Observation::PostProcessing, &clock);
+        let recorded = events.lock().unwrap();
+        assert_eq!(
+            recorded.len(),
+            3,
+            "PostProcessing transition must bypass 200ms throttle"
+        );
+        assert!(matches!(
+            &recorded[2],
+            QueueEvent::Updated(item) if item.status == ItemStatus::PostProcessing
+        ));
+
+        drop(recorded);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[test]
+    fn playlist_progress_bursts_are_throttled_to_200ms() {
+        let db_path = test_path();
+        let root =
+            std::env::temp_dir().join(format!("zownload-pl-throttle-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let db = Arc::new(Mutex::new(Database::open_at(&db_path).unwrap()));
+        let (coordinator, events) = test_coordinator(Arc::clone(&db), &root);
+
+        let id = uuid::Uuid::new_v4().to_string();
+        db.lock()
+            .unwrap()
+            .insert_queue_item(&QueueItem {
+                id: id.clone(),
+                request: DownloadRequest {
+                    url: "https://example.com/playlist".into(),
+                    format: Format::Mp4,
+                    quality: Quality::Max,
+                    is_playlist: true,
+                },
+                title: Some("Playlist".into()),
+                thumbnail: None,
+                status: ItemStatus::Queued,
+                progress: Progress::Playlist {
+                    done: 0,
+                    failed: 0,
+                    total: 5,
+                    current_title: Some("Entry 1".into()),
+                    current_percent: 0.0,
+                },
+                error: None,
+            })
+            .unwrap();
+
+        coordinator.control.lock().unwrap().active = Some(Active {
+            id: id.clone(),
+            cancel: Arc::new(AtomicBool::new(false)),
+            phase: ItemStatus::Queued,
+            intent: Intent::Run,
+        });
+
+        let clock = Mutex::new(Instant::now() - Duration::from_secs(2));
+        for i in 1..=35 {
+            coordinator.observe_playlist(
+                &id,
+                single::Observation::Downloaded {
+                    bytes: i * 100,
+                    total: 4000,
+                    percent: (i as f64) * 2.0,
+                },
+                &clock,
+            );
+        }
+        assert_eq!(events.lock().unwrap().len(), 1);
+
+        thread::sleep(Duration::from_millis(215));
+        for i in 36..=50 {
+            coordinator.observe_playlist(
+                &id,
+                single::Observation::Downloaded {
+                    bytes: i * 100,
+                    total: 5000,
+                    percent: 70.0 + (i - 35) as f64,
+                },
+                &clock,
+            );
+        }
+        assert_eq!(events.lock().unwrap().len(), 2);
+
+        coordinator.observe_playlist(&id, single::Observation::PostProcessing, &clock);
+        assert_eq!(events.lock().unwrap().len(), 3);
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_file(&db_path);
     }
 }

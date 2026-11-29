@@ -68,18 +68,57 @@ interface AppViewProps {
   pickFolder?: FolderPicker
 }
 
+function ConnectedSyncAlerts({ locale, flowStore }: { locale: Locale; flowStore: DownloadFlowStore }) {
+  const syncError = useStore(flowStore, (state) => state.syncError)
+  const actionError = useStore(flowStore, (state) => state.actionError)
+
+  return (
+    <>
+      {syncError && (
+        <div className="mx-auto w-full max-w-[86.25rem] px-shell-inline pt-card xl:px-0">
+          <div role="alert" className="rounded-control border border-red-400 bg-card p-4 text-small text-red-400">
+            {t(locale, 'activity.syncError')}
+            <button type="button" className="ml-3 min-h-11 underline" onClick={() => { void flowStore.getState().retryActivity() }}>
+              {t(locale, 'activity.retry')}
+            </button>
+          </div>
+        </div>
+      )}
+      {actionError && (
+        <div className="mx-auto w-full max-w-[86.25rem] px-shell-inline pt-card xl:px-0">
+          <p role="alert" className="rounded-control border border-danger bg-card p-4 text-small text-danger">
+            {t(locale, 'activity.actionError')}
+          </p>
+        </div>
+      )}
+    </>
+  )
+}
+
+function ConnectedMainSlot({ locale, flowStore }: { locale: Locale; flowStore: DownloadFlowStore }) {
+  const step = useStore(flowStore, (state) => state.step)
+  const result = useStore(flowStore, (state) => state.result)
+
+  if (step === 'input') return <InputCard locale={locale} flowStore={flowStore} />
+  if (result?.kind === 'single') return <SinglePreview locale={locale} result={result} flowStore={flowStore} />
+  if (result?.kind === 'playlist') return <PlaylistPreview locale={locale} result={result} flowStore={flowStore} />
+  return null
+}
+
+function ConnectedNotificationCard({ locale, flowStore }: { locale: Locale; flowStore: DownloadFlowStore }) {
+  const notifications = useStore(flowStore, (state) => state.notifications)
+  const notificationActionId = useStore(flowStore, (state) => state.notificationActionId)
+  const onDismiss = useCallback((id: string) => { void flowStore.getState().dismissNotification(id) }, [flowStore])
+
+  return (
+    <NotificationCard locale={locale} notifications={notifications} busyId={notificationActionId}
+      onDismiss={onDismiss} />
+  )
+}
+
 export function AppView({ locale, page, onBack, onGoHome, onToggleLocale, onOpenSettings, flowStore = appFlowStore,
   isAndroid, pickFolder }: AppViewProps) {
   const step = useStore(flowStore, (state) => state.step)
-  const result = useStore(flowStore, (state) => state.result)
-  const queueItems = useStore(flowStore, (state) => state.queueItems)
-  const queueActionId = useStore(flowStore, (state) => state.queueActionId)
-  const historyEntries = useStore(flowStore, (state) => state.historyEntries)
-  const historyActionId = useStore(flowStore, (state) => state.historyActionId)
-  const notifications = useStore(flowStore, (state) => state.notifications)
-  const notificationActionId = useStore(flowStore, (state) => state.notificationActionId)
-  const syncError = useStore(flowStore, (state) => state.syncError)
-  const actionError = useStore(flowStore, (state) => state.actionError)
 
   const pageRef = useRef(page)
   pageRef.current = page
@@ -195,43 +234,15 @@ export function AppView({ locale, page, onBack, onGoHome, onToggleLocale, onOpen
     <>
       <HeaderView locale={locale} onGoHome={handleGoHome} onToggleLocale={onToggleLocale} onOpenSettings={onOpenSettings} />
       <div hidden={page !== 'main'}>
-        {syncError && (
-          <div className="mx-auto w-full max-w-[86.25rem] px-shell-inline pt-card xl:px-0">
-            <div role="alert" className="rounded-control border border-red-400 bg-card p-4 text-small text-red-400">
-              {t(locale, 'activity.syncError')}
-              <button type="button" className="ml-3 min-h-11 underline" onClick={() => { void flowStore.getState().retryActivity() }}>
-                {t(locale, 'activity.retry')}
-              </button>
-            </div>
-          </div>
-        )}
-        {actionError && (
-          <div className="mx-auto w-full max-w-[86.25rem] px-shell-inline pt-card xl:px-0">
-            <p role="alert" className="rounded-control border border-danger bg-card p-4 text-small text-danger">
-              {t(locale, 'activity.actionError')}
-            </p>
-          </div>
-        )}
-        <AppShellView locale={locale} queueItems={queueItems} queueActionId={queueActionId}
-          historyEntries={historyEntries} historyActionId={historyActionId}
-          onPause={(id) => { void flowStore.getState().pauseQueueItem(id) }}
-          onResume={(id) => { void flowStore.getState().resumeQueueItem(id) }}
-          onCancel={(id) => { void flowStore.getState().cancelQueueItem(id) }}
-          onRedownload={(id) => { void flowStore.getState().redownload(id) }}
-          onDeleteHistory={(id) => { void flowStore.getState().deleteHistoryEntry(id) }}
-          onClearHistory={() => { void flowStore.getState().clearHistory() }}>
-          {step === 'input' ? <InputCard locale={locale} flowStore={flowStore} /> : result?.kind === 'single' ? (
-            <SinglePreview locale={locale} result={result} flowStore={flowStore} />
-          ) : result?.kind === 'playlist' ? (
-            <PlaylistPreview locale={locale} result={result} flowStore={flowStore} />
-          ) : null}
+        <ConnectedSyncAlerts locale={locale} flowStore={flowStore} />
+        <AppShellView locale={locale} flowStore={flowStore}>
+          <ConnectedMainSlot locale={locale} flowStore={flowStore} />
         </AppShellView>
       </div>
       {page === 'settings' && <SettingsShell locale={locale} onBack={onBack} flowStore={flowStore}
         onChangeLanguage={(language) => { if (language !== locale) onToggleLocale() }}
         isAndroid={isAndroid} pickFolder={pickFolder} />}
-      <NotificationCard locale={locale} notifications={notifications} busyId={notificationActionId}
-        onDismiss={(id) => { void flowStore.getState().dismissNotification(id) }} />
+      <ConnectedNotificationCard locale={locale} flowStore={flowStore} />
     </>
   )
 }

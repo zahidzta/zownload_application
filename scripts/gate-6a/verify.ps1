@@ -181,3 +181,91 @@ elseif ($Case -eq 'diagnostics') {
 
     Write-Output 'PASS: Gate 6A V2 local rotating diagnostics, strict CSP, and zero-telemetry audit passed.'
 }
+elseif ($Case -eq 'performance') {
+    Assert-True (Test-Path -LiteralPath (Join-Path $root 'tests\interactive\performance.test.tsx') -PathType Leaf) `
+        'Missing tests/interactive/performance.test.tsx.'
+
+    Push-Location $root
+    try {
+        & npm.cmd run test:ui
+        Assert-True ($LASTEXITCODE -eq 0) "npm run test:ui failed with exit code $LASTEXITCODE."
+
+        $hasWinResources = Test-Path -LiteralPath (Join-Path $root 'src-tauri\resources\windows-engine\yt-dlp.exe') -PathType Leaf
+        $hadTauriConfig = Test-Path Env:TAURI_CONFIG
+        $prevTauriConfig = $env:TAURI_CONFIG
+        if (-not $hasWinResources) {
+            $env:TAURI_CONFIG = '{"bundle":{"resources":null}}'
+        }
+        try {
+            $prevPref = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            $perfRustOut = ((& cargo test --manifest-path src-tauri/Cargo.toml 2>&1 | ForEach-Object { "$_" }) -join [Environment]::NewLine)
+            $perfRustExit = $LASTEXITCODE
+            $ErrorActionPreference = $prevPref
+            Write-Output $perfRustOut
+            Assert-True ($perfRustExit -eq 0) "cargo test failed with exit code $perfRustExit."
+            foreach ($expectedTest in @(
+                'single_progress_bursts_are_throttled_to_200ms_and_phase_changes_bypass_throttle',
+                'playlist_progress_bursts_are_throttled_to_200ms',
+                'android_progress_bursts_are_throttled_to_200ms',
+                'handles_120_queue_items_and_500_entry_playlist_snapshot_within_budget'
+            )) {
+                Assert-True ($perfRustOut.Contains($expectedTest)) "Missing expected Rust performance/stress test in output: $expectedTest"
+            }
+        }
+        finally {
+            if (-not $hasWinResources) {
+                if ($hadTauriConfig) { $env:TAURI_CONFIG = $prevTauriConfig } else { Remove-Item Env:TAURI_CONFIG -ErrorAction SilentlyContinue }
+            }
+        }
+
+        & npm.cmd run build
+        Assert-True ($LASTEXITCODE -eq 0) "npm run build failed with exit code $LASTEXITCODE."
+    }
+    finally {
+        Pop-Location
+    }
+
+    function Get-GzipLength {
+        param([string]$FilePath)
+        $bytes = [System.IO.File]::ReadAllBytes($FilePath)
+        $ms = [System.IO.MemoryStream]::new()
+        try {
+            $gz = [System.IO.Compression.GZipStream]::new($ms, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+            try { $gz.Write($bytes, 0, $bytes.Length) } finally { $gz.Dispose() }
+            return $ms.Length
+        }
+        finally {
+            $ms.Dispose()
+        }
+    }
+
+    $assetsDir = Join-Path $root 'dist\assets'
+    Assert-True (Test-Path -LiteralPath $assetsDir -PathType Container) 'Missing dist/assets after build.'
+    $jsFiles = @(Get-ChildItem -LiteralPath $assetsDir -Filter '*.js' -File)
+    $cssFiles = @(Get-ChildItem -LiteralPath $assetsDir -Filter '*.css' -File)
+    Assert-True ($jsFiles.Count -gt 0 -and $cssFiles.Count -gt 0) 'Expected JS and CSS bundles in dist/assets.'
+
+    $jsRaw = 0L; $jsGzip = 0L
+    foreach ($f in $jsFiles) { $jsRaw += $f.Length; $jsGzip += (Get-GzipLength $f.FullName) }
+    $cssRaw = 0L; $cssGzip = 0L
+    foreach ($f in $cssFiles) { $cssRaw += $f.Length; $cssGzip += (Get-GzipLength $f.FullName) }
+
+    Write-Output ("Bundle sizes: JS raw={0} B gzip={1} B | CSS raw={2} B gzip={3} B" -f $jsRaw, $jsGzip, $cssRaw, $cssGzip)
+    Assert-True ($jsRaw -le 358400) "JS raw bundle exceeded 350 KiB budget: $jsRaw B"
+    Assert-True ($jsGzip -le 117760) "JS gzip bundle exceeded 115 KiB budget: $jsGzip B"
+    Assert-True ($cssRaw -le 40960) "CSS raw bundle exceeded 40 KiB budget: $cssRaw B"
+    Assert-True ($cssGzip -le 12288) "CSS gzip bundle exceeded 12 KiB budget: $cssGzip B"
+
+    $pkg = Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw | ConvertFrom-Json
+    $allDeps = @()
+    if ($pkg.dependencies) { $allDeps += @($pkg.dependencies.PSObject.Properties.Name) }
+    if ($pkg.devDependencies) { $allDeps += @($pkg.devDependencies.PSObject.Properties.Name) }
+    $forbiddenAnim = @('framer-motion', 'motion', 'gsap', 'lottie-web', 'lottie-react', 'animejs', 'react-spring', 'popmotion', 'three', 'pixi.js')
+    foreach ($dep in $allDeps) {
+        Assert-True ($dep -notin $forbiddenAnim -and -not $dep.StartsWith('@react-spring/')) `
+            "Forbidden heavy animation library found in package.json: $dep"
+    }
+
+    Write-Output 'PASS: Gate 6A V3 performance, render-isolation, stress (120 queue / 500+ playlist), 200 ms throttle, and bundle budget checks passed.'
+}

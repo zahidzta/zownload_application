@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 zahidzta
 
-import { useId, useRef } from 'react'
+import { memo, useId, useRef } from 'react'
 import { useStore } from 'zustand'
 import type { Format } from '../../shared/contract'
 import { t, type Locale } from '../i18n'
@@ -15,8 +15,16 @@ interface InputCardProps {
   flowStore: DownloadFlowStore
 }
 
-export function InputCard({ locale, flowStore }: InputCardProps) {
-  const { url, format, analyzing, enqueuing, error, sharedUrlNotice, setUrl, setFormat, analyze } = useStore(flowStore)
+export const InputCard = memo(function InputCard({ locale, flowStore }: InputCardProps) {
+  const url = useStore(flowStore, (state) => state.url)
+  const format = useStore(flowStore, (state) => state.format)
+  const analyzing = useStore(flowStore, (state) => state.analyzing)
+  const enqueuing = useStore(flowStore, (state) => state.enqueuing)
+  const error = useStore(flowStore, (state) => state.error)
+  const sharedUrlNotice = useStore(flowStore, (state) => state.sharedUrlNotice)
+  const setUrl = useStore(flowStore, (state) => state.setUrl)
+  const setFormat = useStore(flowStore, (state) => state.setFormat)
+  const analyze = useStore(flowStore, (state) => state.analyze)
   const id = useId()
   const urlId = `${id}-url`
   const errorId = `${id}-error`
@@ -112,4 +120,4 @@ export function InputCard({ locale, flowStore }: InputCardProps) {
       </form>
     </Card>
   )
-}
+})

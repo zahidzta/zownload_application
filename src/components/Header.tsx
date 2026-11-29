@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 zahidzta
 
+import { memo } from 'react'
 import zownloadIcon from '../assets/zownload-icon.png'
 import { t } from '../i18n'
 import type { Locale } from '../i18n'
@@ -38,7 +39,7 @@ interface HeaderViewProps {
   onOpenSettings: () => void
 }
 
-export function HeaderView({ locale, onGoHome, onToggleLocale, onOpenSettings }: HeaderViewProps) {
+export const HeaderView = memo(function HeaderView({ locale, onGoHome, onToggleLocale, onOpenSettings }: HeaderViewProps) {
   return (
     <header className="sticky top-0 z-10 flex min-h-16 items-center justify-between gap-stack border-b border-border bg-canvas px-section md:min-h-[5.375rem] md:px-shell">
       <button
@@ -70,7 +71,7 @@ export function HeaderView({ locale, onGoHome, onToggleLocale, onOpenSettings }:
       </div>
     </header>
   )
-}
+})
 
 export function Header() {
   const locale = useShellStore((state) => state.locale)

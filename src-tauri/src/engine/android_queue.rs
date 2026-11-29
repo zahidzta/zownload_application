@@ -27,6 +27,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+const PROGRESS_THROTTLE: Duration = Duration::from_millis(200);
+
 pub(crate) trait AndroidEngineBackend: PendingArchiveStore + Send + Sync {
     fn analyze(&self, url: &str) -> Result<EngineAnalysis, AppError>;
     fn download_entry(
@@ -614,9 +616,7 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
             let now = Instant::now();
             if signal.status != "postProcessing" {
                 if let Ok(mut last) = progress_clock.lock() {
-                    if now.duration_since(*last) < Duration::from_millis(200)
-                        && signal.percent < 100.0
-                    {
+                    if now.duration_since(*last) < PROGRESS_THROTTLE && signal.percent < 100.0 {
                         return;
                     }
                     *last = now;
@@ -1364,6 +1364,7 @@ mod tests {
         fail_next_publish: Mutex<Option<ErrorCode>>,
         download_calls: Mutex<usize>,
         recorded_albums: Mutex<Vec<Option<String>>>,
+        burst_progress: Mutex<Vec<(u64, EngineProgress)>>,
     }
 
     impl MockBackend {
@@ -1384,6 +1385,7 @@ mod tests {
                 fail_next_publish: Mutex::new(None),
                 download_calls: Mutex::new(0),
                 recorded_albums: Mutex::new(Vec::new()),
+                burst_progress: Mutex::new(Vec::new()),
             }
         }
     }
@@ -1508,13 +1510,23 @@ mod tests {
             fs::create_dir_all(&work).unwrap();
             let part = work.join("track.mp3.part");
             fs::write(&part, b"partial-data").unwrap();
-            on_progress(EngineProgress {
-                percent: 25.0,
-                status: "downloading".into(),
-                title: format!("Track {call_num}"),
-                downloaded_bytes: 25,
-                total_bytes: 100,
-            });
+            let burst = self.burst_progress.lock().unwrap().clone();
+            if burst.is_empty() {
+                on_progress(EngineProgress {
+                    percent: 25.0,
+                    status: "downloading".into(),
+                    title: format!("Track {call_num}"),
+                    downloaded_bytes: 25,
+                    total_bytes: 100,
+                });
+            } else {
+                for (delay_ms, signal) in burst {
+                    if delay_ms > 0 {
+                        thread::sleep(Duration::from_millis(delay_ms));
+                    }
+                    on_progress(signal);
+                }
+            }
             if let Some(gate) = self.wait_on_download.lock().unwrap().clone() {
                 while !gate.load(Ordering::SeqCst)
                     && !self
@@ -2096,6 +2108,81 @@ mod tests {
         });
 
         assert_eq!(backend.published_dirs.lock().unwrap().as_slice(), &[None]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn android_progress_bursts_are_throttled_to_200ms() {
+        let (root, db, backend, sink, core) = setup();
+        let mut burst = Vec::new();
+        for pct in 1..=30 {
+            burst.push((
+                0,
+                EngineProgress {
+                    percent: pct as f32,
+                    status: "downloading".into(),
+                    title: "Burst Track".into(),
+                    downloaded_bytes: pct,
+                    total_bytes: 100,
+                },
+            ));
+        }
+        burst.push((
+            215,
+            EngineProgress {
+                percent: 55.0,
+                status: "downloading".into(),
+                title: "Burst Track".into(),
+                downloaded_bytes: 55,
+                total_bytes: 100,
+            },
+        ));
+        burst.push((
+            0,
+            EngineProgress {
+                percent: 100.0,
+                status: "postProcessing".into(),
+                title: "Burst Track".into(),
+                downloaded_bytes: 100,
+                total_bytes: 100,
+            },
+        ));
+        *backend.burst_progress.lock().unwrap() = burst;
+
+        let id = core
+            .enqueue(DownloadRequest {
+                url: "https://example.test/burst".into(),
+                format: Format::Mp3,
+                quality: Quality::Audio { bitrate: 128 },
+                is_playlist: false,
+            })
+            .unwrap();
+
+        wait_until(|| {
+            db.lock().unwrap().get_queue().unwrap().is_empty()
+                && core.control.lock().unwrap().active.is_none()
+                && !core.control.lock().unwrap().service_running
+        });
+
+        let events = sink.events.lock().unwrap();
+        let downloading_events = events
+            .iter()
+            .filter(|entry| entry.starts_with(&format!("item:{id}:Downloading")))
+            .count();
+        let post_events = events
+            .iter()
+            .filter(|entry| entry.starts_with(&format!("item:{id}:PostProcessing")))
+            .count();
+        assert!(
+            (2..=3).contains(&downloading_events),
+            "expected 30 rapid callbacks to throttle to 2-3 Downloading events, got {downloading_events}: {events:?}"
+        );
+        assert!(
+            post_events >= 1,
+            "PostProcessing must bypass throttle, got {post_events}: {events:?}"
+        );
+
+        drop(events);
         let _ = fs::remove_dir_all(root);
     }
 }
