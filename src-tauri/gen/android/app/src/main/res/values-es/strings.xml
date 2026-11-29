@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Zownload</string>
+    <string name="main_activity_title">Zownload</string>
+    <string name="notification_channel_downloads">Descargas</string>
+    <string name="notification_downloading">Descargando</string>
+    <string name="notification_timeout_detail">Descargas pausadas. Abre Zownload para continuar.</string>
+</resources>

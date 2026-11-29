@@ -28,6 +28,7 @@ declare global {
       setCanGoBack?: (canGoBack: boolean) => void
       consumePendingSharedUrl?: () => string | null
       pickDownloadFolder?: () => void
+      openExternalUrl?: (url: string) => boolean
     }
   }
 }
@@ -66,6 +67,7 @@ interface AppViewProps {
   flowStore?: DownloadFlowStore
   isAndroid?: boolean
   pickFolder?: FolderPicker
+  openExternalUrl?: (url: string) => boolean | void | Promise<boolean | void>
 }
 
 function ConnectedSyncAlerts({ locale, flowStore }: { locale: Locale; flowStore: DownloadFlowStore }) {
@@ -117,7 +119,7 @@ function ConnectedNotificationCard({ locale, flowStore }: { locale: Locale; flow
 }
 
 export function AppView({ locale, page, onBack, onGoHome, onToggleLocale, onOpenSettings, flowStore = appFlowStore,
-  isAndroid, pickFolder }: AppViewProps) {
+  isAndroid, pickFolder, openExternalUrl }: AppViewProps) {
   const step = useStore(flowStore, (state) => state.step)
 
   const pageRef = useRef(page)
@@ -241,7 +243,7 @@ export function AppView({ locale, page, onBack, onGoHome, onToggleLocale, onOpen
       </div>
       {page === 'settings' && <SettingsShell locale={locale} onBack={onBack} flowStore={flowStore}
         onChangeLanguage={(language) => { if (language !== locale) onToggleLocale() }}
-        isAndroid={isAndroid} pickFolder={pickFolder} />}
+        isAndroid={isAndroid} pickFolder={pickFolder} openExternalUrl={openExternalUrl} />}
       <ConnectedNotificationCard locale={locale} flowStore={flowStore} />
     </>
   )

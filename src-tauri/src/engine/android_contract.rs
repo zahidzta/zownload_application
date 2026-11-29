@@ -230,6 +230,7 @@ pub(crate) struct ForegroundServiceArgs<'a> {
     pub percent: i32,
     pub indeterminate: bool,
     pub timeout_detail: &'a str,
+    pub language: &'a str,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -239,6 +240,7 @@ pub(crate) struct ForegroundProgressArgs<'a> {
     pub detail: &'a str,
     pub percent: i32,
     pub indeterminate: bool,
+    pub language: &'a str,
 }
 
 #[derive(Debug, Deserialize)]

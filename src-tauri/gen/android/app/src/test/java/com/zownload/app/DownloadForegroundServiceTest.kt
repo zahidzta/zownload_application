@@ -97,4 +97,32 @@ class DownloadForegroundServiceTest {
         assertEquals(listOf("track.mp3", "track (1).mp3", "track (2).mp3"), tried)
         assertEquals("track (2).mp3" to "content://media/external/downloads/99", result)
     }
+
+    @Test
+    fun localizedNotificationStringsSupportEnglishAndSpanish() {
+        val en = localizedNotificationStrings("en")
+        assertEquals("Downloads", en.channelName)
+        assertEquals("Downloading", en.defaultDetail)
+        assertEquals("Downloads paused. Open Zownload to continue.", en.timeoutDetail)
+
+        val es = localizedNotificationStrings("es")
+        assertEquals("Descargas", es.channelName)
+        assertEquals("Descargando", es.defaultDetail)
+        assertEquals("Descargas pausadas. Abre Zownload para continuar.", es.timeoutDetail)
+
+        val esRegional = localizedNotificationStrings("es-MX")
+        assertEquals("Descargas", esRegional.channelName)
+        assertEquals("Descargando", esRegional.defaultDetail)
+
+        val esContent = formatNotificationContent(
+            title = "",
+            detail = "",
+            percent = 25,
+            indeterminate = false,
+            ongoing = true,
+            languageTag = "es",
+        )
+        assertEquals("Zownload", esContent.title)
+        assertEquals("Descargando", esContent.text)
+    }
 }

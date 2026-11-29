@@ -21,6 +21,29 @@ import androidx.core.app.ServiceCompat
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+internal data class LocalizedNotificationStrings(
+    val channelName: String,
+    val defaultDetail: String,
+    val timeoutDetail: String,
+)
+
+internal fun localizedNotificationStrings(languageTag: String?): LocalizedNotificationStrings {
+    val normalized = languageTag?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+    return if (normalized == "es" || normalized.startsWith("es-") || normalized.startsWith("es_")) {
+        LocalizedNotificationStrings(
+            channelName = "Descargas",
+            defaultDetail = "Descargando",
+            timeoutDetail = "Descargas pausadas. Abre Zownload para continuar.",
+        )
+    } else {
+        LocalizedNotificationStrings(
+            channelName = "Downloads",
+            defaultDetail = "Downloading",
+            timeoutDetail = "Downloads paused. Open Zownload to continue.",
+        )
+    }
+}
+
 internal data class NotificationContent(
     val title: String,
     val text: String,
@@ -35,9 +58,11 @@ internal fun formatNotificationContent(
     percent: Int,
     indeterminate: Boolean,
     ongoing: Boolean,
+    languageTag: String? = null,
 ): NotificationContent {
+    val localized = localizedNotificationStrings(languageTag)
     val safeTitle = title.ifBlank { "Zownload" }
-    val safeDetail = detail.ifBlank { "Downloading" }
+    val safeDetail = detail.ifBlank { localized.defaultDetail }
     val clamped = percent.coerceIn(0, 100)
     return NotificationContent(
         title = safeTitle,
@@ -69,6 +94,7 @@ class DownloadForegroundService : Service() {
         private const val EXTRA_PERCENT = "percent"
         private const val EXTRA_INDETERMINATE = "indeterminate"
         private const val EXTRA_TIMEOUT_DETAIL = "timeoutDetail"
+        private const val EXTRA_LANGUAGE = "language"
 
         class StartAck {
             val latch = CountDownLatch(1)
@@ -87,6 +113,7 @@ class DownloadForegroundService : Service() {
             percent: Int,
             indeterminate: Boolean,
             timeoutDetail: String,
+            language: String? = null,
         ): StartAck {
             val ack = StartAck()
             pendingStart = ack
@@ -98,6 +125,7 @@ class DownloadForegroundService : Service() {
                     putExtra(EXTRA_PERCENT, percent)
                     putExtra(EXTRA_INDETERMINATE, indeterminate)
                     putExtra(EXTRA_TIMEOUT_DETAIL, timeoutDetail)
+                    putExtra(EXTRA_LANGUAGE, language ?: java.util.Locale.getDefault().language)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
@@ -118,9 +146,10 @@ class DownloadForegroundService : Service() {
             detail: String,
             percent: Int,
             indeterminate: Boolean,
+            language: String? = null,
         ) {
             val service = activeInstance ?: return
-            service.postProgress(title, detail, percent, indeterminate)
+            service.postProgress(title, detail, percent, indeterminate, language)
         }
 
         fun stop(context: Context) {
@@ -131,6 +160,7 @@ class DownloadForegroundService : Service() {
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile private var timedOut = false
     @Volatile private var timeoutDetail = DEFAULT_TIMEOUT_DETAIL
+    @Volatile private var currentLanguage: String? = null
     @Volatile private var lastPostedContent: NotificationContent? = null
     private var stopFallback: Runnable? = null
 
@@ -142,14 +172,21 @@ class DownloadForegroundService : Service() {
         val detail = intent?.getStringExtra(EXTRA_DETAIL).orEmpty()
         val percent = intent?.getIntExtra(EXTRA_PERCENT, 0) ?: 0
         val indeterminate = intent?.getBooleanExtra(EXTRA_INDETERMINATE, true) ?: true
+        val incomingLanguage = intent?.getStringExtra(EXTRA_LANGUAGE)?.trim()?.takeIf { it.isNotEmpty() }
+        if (incomingLanguage != null) {
+            currentLanguage = incomingLanguage
+        }
+        val activeLanguage = currentLanguage ?: java.util.Locale.getDefault().language
         val customTimeout = intent?.getStringExtra(EXTRA_TIMEOUT_DETAIL).orEmpty()
         if (customTimeout.isNotBlank()) {
             timeoutDetail = customTimeout
+        } else if (incomingLanguage != null) {
+            timeoutDetail = localizedNotificationStrings(activeLanguage).timeoutDetail
         }
 
         if (action == ACTION_UPDATE) {
             if (!timedOut) {
-                postProgress(title, detail, percent, indeterminate)
+                postProgress(title, detail, percent, indeterminate, activeLanguage)
             }
             return START_NOT_STICKY
         }
@@ -159,7 +196,14 @@ class DownloadForegroundService : Service() {
             ensureChannel()
             val manager = getSystemService(NotificationManager::class.java)
             manager.cancel(NOTIFICATION_ID)
-            val content = formatNotificationContent(title, detail, percent, indeterminate, ongoing = true)
+            val content = formatNotificationContent(
+                title = title,
+                detail = detail,
+                percent = percent,
+                indeterminate = indeterminate,
+                ongoing = true,
+                languageTag = activeLanguage,
+            )
             val notification = buildNotification(content)
             val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
@@ -186,10 +230,21 @@ class DownloadForegroundService : Service() {
         detail: String,
         percent: Int,
         indeterminate: Boolean,
+        language: String? = null,
     ) {
         if (timedOut) return
+        val activeLanguage = language?.trim()?.takeIf { it.isNotEmpty() }?.also { currentLanguage = it }
+            ?: currentLanguage
+            ?: java.util.Locale.getDefault().language
         ensureChannel()
-        val content = formatNotificationContent(title, detail, percent, indeterminate, ongoing = true)
+        val content = formatNotificationContent(
+            title = title,
+            detail = detail,
+            percent = percent,
+            indeterminate = indeterminate,
+            ongoing = true,
+            languageTag = activeLanguage,
+        )
         if (!shouldPostNotificationUpdate(lastPostedContent, content)) return
         lastPostedContent = content
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(content))
@@ -226,12 +281,15 @@ class DownloadForegroundService : Service() {
         try {
             AndroidEnginePlugin.onForegroundTimeout()
             ensureChannel()
+            val activeLanguage = currentLanguage ?: java.util.Locale.getDefault().language
+            val fallbackTimeout = localizedNotificationStrings(activeLanguage).timeoutDetail
             val content = formatNotificationContent(
                 title = "Zownload",
-                detail = timeoutDetail,
+                detail = timeoutDetail.ifBlank { fallbackTimeout },
                 percent = 0,
                 indeterminate = false,
                 ongoing = false,
+                languageTag = activeLanguage,
             )
             getSystemService(NotificationManager::class.java)
                 .notify(NOTIFICATION_ID, buildNotification(content))
@@ -258,9 +316,11 @@ class DownloadForegroundService : Service() {
 
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val activeLanguage = currentLanguage ?: java.util.Locale.getDefault().language
+            val channelName = localizedNotificationStrings(activeLanguage).channelName
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Downloads", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(CHANNEL_ID, channelName, NotificationManager.IMPORTANCE_LOW)
             )
         }
     }

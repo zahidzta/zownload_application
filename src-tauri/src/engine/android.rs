@@ -297,6 +297,7 @@ impl<R: Runtime> AndroidEngineBackend for AndroidEngine<R> {
         percent: i32,
         indeterminate: bool,
         timeout_detail: &str,
+        language: &str,
     ) -> Result<(), AppError> {
         let _: serde_json::Value = self.call(
             "startForegroundService",
@@ -306,6 +307,7 @@ impl<R: Runtime> AndroidEngineBackend for AndroidEngine<R> {
                 percent,
                 indeterminate,
                 timeout_detail,
+                language,
             },
         )?;
         Ok(())
@@ -317,6 +319,7 @@ impl<R: Runtime> AndroidEngineBackend for AndroidEngine<R> {
         detail: &str,
         percent: i32,
         indeterminate: bool,
+        language: &str,
     ) -> Result<(), AppError> {
         let _: serde_json::Value = self.call(
             "updateForegroundProgress",
@@ -325,6 +328,7 @@ impl<R: Runtime> AndroidEngineBackend for AndroidEngine<R> {
                 detail,
                 percent,
                 indeterminate,
+                language,
             },
         )?;
         Ok(())

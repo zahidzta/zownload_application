@@ -196,3 +196,93 @@ test('Android app updates render Download new APK in en and es and open the link
     userAgent.mockRestore()
   }
 })
+
+test('FR-62 Developer information displays author, GitHub icon, version, license, repo, and opens links safely in en and es', async () => {
+  const store = createDownloadFlowStore(createSimulatorTransport())
+  const openedUrls: string[] = []
+  const openExternalUrl = vi.fn((url: string) => {
+    openedUrls.push(url)
+    return true
+  })
+  const view = render(
+    <AppView
+      locale="en"
+      page="settings"
+      flowStore={store}
+      onBack={() => {}}
+      onOpenSettings={() => {}}
+      onToggleLocale={() => {}}
+      openExternalUrl={openExternalUrl}
+    />,
+  )
+  const user = userEvent.setup()
+
+  expect(screen.getByRole('heading', { name: 'Developer information', level: 3 })).toBeTruthy()
+  expect(screen.getByText('Zownload is an open-source project.')).toBeTruthy()
+  expect(screen.getByText('0.0.4')).toBeTruthy()
+  expect(screen.getByText('GPL-3.0-or-later')).toBeTruthy()
+
+  const authorLink = screen.getByRole('link', { name: 'zahidzta' })
+  expect(authorLink.getAttribute('href')).toBe('https://github.com/zahidzta')
+  expect(authorLink.firstElementChild?.tagName.toLowerCase()).toBe('svg')
+  expect(authorLink.firstElementChild?.getAttribute('aria-hidden')).toBe('true')
+
+  const repoLink = screen.getByRole('link', { name: 'https://github.com/zahidzta/zownload_application' })
+  expect(repoLink.getAttribute('href')).toBe('https://github.com/zahidzta/zownload_application')
+
+  await user.click(authorLink)
+  await user.click(repoLink)
+  expect(openedUrls).toEqual([
+    'https://github.com/zahidzta',
+    'https://github.com/zahidzta/zownload_application',
+  ])
+
+  view.rerender(
+    <AppView
+      locale="es"
+      page="settings"
+      flowStore={store}
+      onBack={() => {}}
+      onOpenSettings={() => {}}
+      onToggleLocale={() => {}}
+      openExternalUrl={() => false}
+    />,
+  )
+  expect(screen.getByRole('heading', { name: 'Información del desarrollador', level: 3 })).toBeTruthy()
+  expect(screen.getByText('Zownload es un proyecto de código abierto.')).toBeTruthy()
+  expect(screen.getByText('Autor')).toBeTruthy()
+  expect(screen.getByText('Versión')).toBeTruthy()
+  expect(screen.getByText('Licencia')).toBeTruthy()
+  expect(screen.getByText('Repositorio')).toBeTruthy()
+
+  await user.click(screen.getByRole('link', { name: 'zahidzta' }))
+  await waitFor(() =>
+    expect(screen.getByRole('alert').textContent).toContain('No se pudo abrir el enlace en tu navegador.'),
+  )
+})
+
+test('FR-62 Developer links invoke Android bridge without navigating WebView', async () => {
+  const userAgent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Linux; Android 10)')
+  const previousAndroid = window.__zownloadAndroid
+  const openExternalUrl = vi.fn(() => true)
+  window.__zownloadAndroid = { openExternalUrl }
+  const store = createDownloadFlowStore(createSimulatorTransport())
+  try {
+    render(
+      <AppView
+        locale="en"
+        page="settings"
+        flowStore={store}
+        onBack={() => {}}
+        onOpenSettings={() => {}}
+        onToggleLocale={() => {}}
+      />,
+    )
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('link', { name: 'zahidzta' }))
+    await waitFor(() => expect(openExternalUrl).toHaveBeenCalledWith('https://github.com/zahidzta'))
+  } finally {
+    window.__zownloadAndroid = previousAndroid
+    userAgent.mockRestore()
+  }
+})

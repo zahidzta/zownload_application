@@ -1,4 +1,7 @@
 <resources>
     <string name="app_name">"Zownload"</string>
     <string name="main_activity_title">"Zownload"</string>
+    <string name="notification_channel_downloads">Downloads</string>
+    <string name="notification_downloading">Downloading</string>
+    <string name="notification_timeout_detail">Downloads paused. Open Zownload to continue.</string>
 </resources>

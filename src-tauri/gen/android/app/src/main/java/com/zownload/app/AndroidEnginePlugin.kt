@@ -99,6 +99,7 @@ class AndroidForegroundServiceArgs {
     var percent: Int = 0
     var indeterminate: Boolean = true
     lateinit var timeoutDetail: String
+    var language: String? = null
 }
 
 @InvokeArg
@@ -107,6 +108,7 @@ class AndroidForegroundProgressArgs {
     lateinit var detail: String
     var percent: Int = 0
     var indeterminate: Boolean = true
+    var language: String? = null
 }
 
 @InvokeArg
@@ -130,8 +132,14 @@ private val ANDROID_RELEASE_APK_URL = Regex(
     """^https://github\.com/zahidzta/zownload_application/releases/download/app-v(\d+\.\d+\.\d+)/Zownload_\1_arm64-v8a\.apk$""",
 )
 
+private const val DEVELOPER_AUTHOR_URL = "https://github.com/zahidzta"
+private const val DEVELOPER_REPOSITORY_URL = "https://github.com/zahidzta/zownload_application"
+
 internal fun isAllowedAndroidReleaseApkUrl(rawUrl: String): Boolean =
     ANDROID_RELEASE_APK_URL.matches(rawUrl)
+
+internal fun isAllowedDeveloperUrl(rawUrl: String): Boolean =
+    rawUrl == DEVELOPER_AUTHOR_URL || rawUrl == DEVELOPER_REPOSITORY_URL
 
 internal fun isAllowedAndroidReleasesApiUrl(rawUrl: String, isDebug: Boolean): Boolean =
     rawUrl == OFFICIAL_RELEASES_API_URL || (isDebug && ANDROID_DEBUG_LOOPBACK_API_URL.matches(rawUrl))
@@ -411,6 +419,7 @@ class AndroidEnginePlugin(private val activity: Activity) : Plugin(activity) {
             args.percent,
             args.indeterminate,
             args.timeoutDetail,
+            args.language,
         )
         runOnWorker(invoke) {
             val error = ack.await()
@@ -436,6 +445,7 @@ class AndroidEnginePlugin(private val activity: Activity) : Plugin(activity) {
             args.detail,
             args.percent,
             args.indeterminate,
+            args.language,
         )
         invoke.resolve(success(JSONObject().put("updated", true)))
     }
@@ -516,9 +526,9 @@ class AndroidEnginePlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
         val targetUrl = args.url.trim()
-        if (!isAllowedAndroidReleaseApkUrl(targetUrl)) {
+        if (!isAllowedAndroidReleaseApkUrl(targetUrl) && !isAllowedDeveloperUrl(targetUrl)) {
             invoke.resolve(
-                failure(EngineBridgeException("invalid_url", "URL is outside the allowed Android release APK asset")),
+                failure(EngineBridgeException("invalid_url", "URL is outside the allowed Android release or developer links")),
             )
             return
         }

@@ -3,7 +3,7 @@
 
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('a11y', 'diagnostics', 'performance')]
+    [ValidateSet('a11y', 'diagnostics', 'performance', 'i18n')]
     [string]$Case
 )
 
@@ -268,4 +268,91 @@ elseif ($Case -eq 'performance') {
     }
 
     Write-Output 'PASS: Gate 6A V3 performance, render-isolation, stress (120 queue / 500+ playlist), 200 ms throttle, and bundle budget checks passed.'
+}
+elseif ($Case -eq 'i18n') {
+    Push-Location $root
+    try {
+        & npm.cmd run check:contracts
+        Assert-True ($LASTEXITCODE -eq 0) "npm run check:contracts failed with exit code $LASTEXITCODE."
+
+        & npm.cmd run build
+        Assert-True ($LASTEXITCODE -eq 0) "npm run build failed with exit code $LASTEXITCODE."
+
+        & npm.cmd run test:ui
+        Assert-True ($LASTEXITCODE -eq 0) "npm run test:ui failed with exit code $LASTEXITCODE."
+
+        & node --test tests/ui/i18n.test.mjs
+        Assert-True ($LASTEXITCODE -eq 0) "tests/ui/i18n.test.mjs failed with exit code $LASTEXITCODE."
+
+        & cargo fmt --check --manifest-path src-tauri/Cargo.toml
+        Assert-True ($LASTEXITCODE -eq 0) "cargo fmt --check failed with exit code $LASTEXITCODE."
+
+        $hasWinResources = Test-Path -LiteralPath (Join-Path $root 'src-tauri\resources\windows-engine\yt-dlp.exe') -PathType Leaf
+        $hadTauriConfig = Test-Path Env:TAURI_CONFIG
+        $prevTauriConfig = $env:TAURI_CONFIG
+        if (-not $hasWinResources) {
+            $env:TAURI_CONFIG = '{"bundle":{"resources":null}}'
+        }
+        try {
+            & cargo test --manifest-path src-tauri/Cargo.toml
+            Assert-True ($LASTEXITCODE -eq 0) "cargo test failed with exit code $LASTEXITCODE."
+        }
+        finally {
+            if (-not $hasWinResources) {
+                if ($hadTauriConfig) { $env:TAURI_CONFIG = $prevTauriConfig } else { Remove-Item Env:TAURI_CONFIG -ErrorAction SilentlyContinue }
+            }
+        }
+
+        $ndkHome = Join-Path $env:LOCALAPPDATA 'Android\Sdk\ndk\30.0.16248370'
+        if (Test-Path -LiteralPath $ndkHome -PathType Container) {
+            $ndkPrebuilt = if ($env:OS -eq 'Windows_NT') { 'windows-x86_64' } else { 'linux-x86_64' }
+            $clangSuffix = if ($env:OS -eq 'Windows_NT') { '.cmd' } else { '' }
+            $arSuffix = if ($env:OS -eq 'Windows_NT') { '.exe' } else { '' }
+            $ndkBin = Join-Path $ndkHome "toolchains\llvm\prebuilt\$ndkPrebuilt\bin"
+            $env:CC_aarch64_linux_android = Join-Path $ndkBin "aarch64-linux-android24-clang$clangSuffix"
+            $env:CXX_aarch64_linux_android = Join-Path $ndkBin "aarch64-linux-android24-clang++$clangSuffix"
+            $env:AR_aarch64_linux_android = Join-Path $ndkBin "llvm-ar$arSuffix"
+            $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = $env:CC_aarch64_linux_android
+
+            & cargo check --manifest-path src-tauri/Cargo.toml --target aarch64-linux-android
+            Assert-True ($LASTEXITCODE -eq 0) "Android cargo check failed with exit code $LASTEXITCODE."
+        }
+
+        $androidDir = Join-Path $root 'src-tauri\gen\android'
+        $gradlew = Join-Path $androidDir 'gradlew.bat'
+        if (Test-Path -LiteralPath $gradlew -PathType Leaf) {
+            if (-not $env:ANDROID_HOME) {
+                $env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
+            }
+            if (-not $env:NDK_HOME -and (Test-Path -LiteralPath $ndkHome -PathType Container)) {
+                $env:NDK_HOME = $ndkHome
+            }
+            $hasValidJava = ($env:JAVA_HOME -and (Test-Path -LiteralPath (Join-Path $env:JAVA_HOME 'bin\java.exe') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $env:JAVA_HOME 'lib\jvm.cfg') -PathType Leaf))
+            if (-not $hasValidJava) {
+                $javaCandidates = @(
+                    (Join-Path $env:USERPROFILE '.gradle\jdks\amazon_com_inc_-21-amd64-windows.2'),
+                    'C:\Program Files\Java\jdk-26.0.2'
+                )
+                foreach ($candidate in $javaCandidates) {
+                    if ((Test-Path -LiteralPath (Join-Path $candidate 'bin\java.exe') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $candidate 'lib\jvm.cfg') -PathType Leaf)) {
+                        $env:JAVA_HOME = $candidate
+                        break
+                    }
+                }
+            }
+            Push-Location $androidDir
+            try {
+                & .\gradlew.bat :app:testArmDebugUnitTest --no-daemon
+                Assert-True ($LASTEXITCODE -eq 0) "Gradle :app:testArmDebugUnitTest failed with exit code $LASTEXITCODE."
+            }
+            finally {
+                Pop-Location
+            }
+        }
+    }
+    finally {
+        Pop-Location
+    }
+
+    Write-Output 'PASS: Gate 6A V4 i18n parity, FR-62 developer info, external links, and Android notification localization checks passed.'
 }

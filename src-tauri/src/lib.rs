@@ -23,6 +23,7 @@ pub mod engine;
 #[cfg(target_os = "android")]
 #[path = "engine/android.rs"]
 pub mod engine;
+mod external_links;
 pub mod persistence;
 pub(crate) mod playlist;
 
@@ -137,7 +138,9 @@ impl AnalysisCache {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(external_links::init());
     #[cfg(target_os = "android")]
     let builder = builder.plugin(engine::init());
     let builder = builder

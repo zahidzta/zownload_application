@@ -10,20 +10,42 @@ const vite = await createServer({ server: { middlewareMode: true }, appType: 'cu
 after(() => vite.close())
 const { catalogs: { en, es }, resolveLocale, t } = await vite.ssrLoadModule('/src/i18n.ts')
 
-function leafKeys(catalog, prefix = '') {
+function leafEntries(catalog, prefix = '') {
   return Object.entries(catalog).flatMap(([key, value]) => {
     const path = prefix ? `${prefix}.${key}` : key
     if (typeof value === 'string') {
       assert.ok(value.trim(), `${path} must not be blank`)
-      return [path]
+      return [[path, value]]
     }
     assert.ok(value && typeof value === 'object' && !Array.isArray(value), `${path} must be a group`)
-    return leafKeys(value, path)
+    return leafEntries(value, path)
   })
 }
 
-test('English and Spanish catalogs have the same nested, nonempty keys', () => {
-  assert.deepEqual(leafKeys(es).sort(), leafKeys(en).sort())
+function placeholderTokens(text) {
+  return [...text.matchAll(/\{([a-zA-Z0-9_]+)\}/g)].map((match) => match[1]).sort()
+}
+
+test('English and Spanish catalogs have the same nested, nonempty keys without placeholders', () => {
+  const enEntries = leafEntries(en)
+  const esEntries = leafEntries(es)
+  const enMap = Object.fromEntries(enEntries)
+  const esMap = Object.fromEntries(esEntries)
+  assert.deepEqual(Object.keys(esMap).sort(), Object.keys(enMap).sort())
+  assert.equal('developerPlaceholder' in en.settings, false)
+  assert.equal('developerPlaceholder' in es.settings, false)
+
+  const forbidden = /\b(placeholder|todo|tbd)\b|will be added|se añadirán/i
+  for (const [key, enValue] of enEntries) {
+    const esValue = esMap[key]
+    assert.equal(forbidden.test(enValue), false, `en.${key} still contains placeholder copy: ${enValue}`)
+    assert.equal(forbidden.test(esValue), false, `es.${key} still contains placeholder copy: ${esValue}`)
+    assert.deepEqual(
+      placeholderTokens(esValue),
+      placeholderTokens(enValue),
+      `Placeholder interpolation mismatch for ${key}`,
+    )
+  }
 })
 
 test('every contract ErrorCode has exactly one entry in each catalog', () => {
