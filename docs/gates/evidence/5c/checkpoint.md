@@ -5,7 +5,7 @@
 
 ## Status
 
-**Ready for owner review (not yet accepted).** All implementation and verification tasks (`5C-02` through `5C-06`) passed locally on branch `task-5c-02-06`; explicit owner acceptance is required before Phase 6 (`Gate 6A`). The [5A-06 Android distribution blocker](../5a/5a-06-package-provenance.md) remains open, so all APKs stay strictly local.
+**Accepted by owner on 2026-11-28.** All implementation and verification tasks (`5C-02` through `5C-06`) passed locally on branch `task-5c-02-06` (merged via PR `#160`), and the owner explicitly accepted this checkpoint on 2026-11-28, authorizing Phase 6 (`Gate 6A`). On 2026-11-28, the owner also confirmed backing up `zownload-release.keystore` and `signing.properties` outside the repository and explicitly closed the [5A-06 Android distribution blocker](../5a/5a-06-package-provenance.md).
 
 ## Release APK measurements and signing identity
 
@@ -26,7 +26,7 @@
 
 ## Open release items and limits
 
-- **Owner offline keystore backup drill confirmation:** The RSA-4096 PKCS12 keystore was created outside the repository (`C:\Users\zahid\zownload-signing\zownload-release.keystore`); the owner must confirm copying it to an offline backup medium and completing the readability drill in [`docs/toolchain.md`](../../../toolchain.md#keystore-backup-and-readability-drill-procedure).
-- **5A-06 Android distribution blocker remains OPEN:** No APK/build may be uploaded or shared until the owner explicitly closes the 5A-06 blocker.
-- **API 24–28 MediaStore limitation:** `minSdk = 24` stays as approved in 5C-01, while public MediaStore Downloads output targets Android 10 / API 29+ (`NFR-09` cleanup deferred to Phase 6).
-- **Pre-release items outside Gate 5C:** Legal review before first public release, Windows v0.0.2 resource rebuild/review, physical-device touch/AT review (`6A`), and full multi-platform release rehearsal (`6B`).
+- **Owner keystore backup confirmed (pre-6B encrypted copy & drill reminder):** On 2026-11-28, the owner confirmed backing up `zownload-release.keystore` and `signing.properties` outside the repository (`Documentos\personal\zownload-signing`, alongside the active `C:\Users\zahid\zownload-signing\` workspace). Maintain an off-machine encrypted backup copy and run the `keytool` readability drill in [`docs/toolchain.md`](../../../toolchain.md#keystore-backup-and-readability-drill-procedure) before public release in Gate 6B.
+- **5A-06 Android distribution blocker CLOSED on 2026-11-28:** Following owner review of [5a-06-package-provenance.md](../5a/5a-06-package-provenance.md), the owner explicitly closed the Android distribution blocker on 2026-11-28. Public release publication remains deferred to Gate 6B, and general legal review before first public release remains open.
+- **API 24–28 MediaStore/SAF limitation:** `minSdk = 24` stays as approved in 5C-01, while public MediaStore Downloads output targets Android 10 / API 29+ (`NFR-09` cleanup and `6c634cd` SAF folder-picker alignment scheduled in `6A-07`).
+- **Pre-release items outside Gate 5C:** Legal review before first public release, Windows v0.0.2 resource rebuild/review, physical-device touch/AT review (`6A-06`), and full multi-platform release rehearsal (`6B`).
