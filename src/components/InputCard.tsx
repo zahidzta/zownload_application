@@ -28,7 +28,7 @@ export function InputCard({ locale, flowStore }: InputCardProps) {
       className="min-h-[16.25rem] rounded-card border border-border bg-card p-6 lg:min-h-[21.3125rem] lg:p-card"
       headingClassName="sr-only"
     >
-      <form noValidate onSubmit={(event) => { event.preventDefault(); void analyze() }}>
+      <form noValidate aria-busy={analyzing || undefined} onSubmit={(event) => { event.preventDefault(); void analyze() }}>
         <label htmlFor={urlId} className="block text-small text-text lg:text-body">
           {t(locale, 'input.urlLabel')}
         </label>
@@ -41,6 +41,7 @@ export function InputCard({ locale, flowStore }: InputCardProps) {
             inputMode="url"
             autoComplete="url"
             spellCheck={false}
+            data-url-input="true"
             value={url}
             onChange={(event) => setUrl(event.target.value)}
             placeholder={t(locale, 'input.urlPlaceholder')}
@@ -103,9 +104,9 @@ export function InputCard({ locale, flowStore }: InputCardProps) {
         <button
           type="submit"
           disabled={analyzing}
-          className="mt-5 flex min-h-11 w-full items-center justify-center gap-2 rounded-control bg-primary px-4 text-body font-semibold text-white disabled:cursor-wait disabled:bg-primary-disabled disabled:text-text-muted lg:mt-6 lg:min-h-14"
+          className="mt-5 flex min-h-11 w-full items-center justify-center gap-2 rounded-control bg-primary px-4 text-body font-semibold text-white disabled:cursor-wait disabled:bg-primary-disabled disabled:text-primary-disabled-text lg:mt-6 lg:min-h-14"
         >
-          {analyzing && <span aria-hidden="true" className="size-5 animate-spin rounded-full border-[3px] border-text-muted/40 border-t-text-muted" />}
+          {analyzing && <span aria-hidden="true" className="size-5 animate-spin rounded-full border-[3px] border-primary-disabled-text/40 border-t-primary-disabled-text" />}
           {t(locale, analyzing ? 'input.analyzing' : 'input.convert')}
         </button>
       </form>

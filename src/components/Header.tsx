@@ -45,7 +45,7 @@ export function HeaderView({ locale, onGoHome, onToggleLocale, onOpenSettings }:
         type="button"
         aria-label={t(locale, 'header.home')}
         onClick={onGoHome}
-        className="inline-flex min-h-11 min-w-0 cursor-pointer items-center gap-control-gap rounded-control px-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2"
+        className="inline-flex min-h-11 min-w-0 cursor-pointer items-center gap-control-gap rounded-control px-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
       >
         <Logo />
         <span className="truncate text-app-title font-semibold text-text-strong">{t(locale, 'app.name')}</span>
@@ -54,7 +54,7 @@ export function HeaderView({ locale, onGoHome, onToggleLocale, onOpenSettings }:
         <button
           type="button"
           aria-label={t(locale, locale === 'en' ? 'header.switchToSpanish' : 'header.switchToEnglish')}
-          className="inline-flex min-h-11 min-w-11 items-center justify-center gap-compact rounded-control px-control-gap text-text focus-visible:outline-2 focus-visible:outline-offset-2"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center gap-compact rounded-control px-control-gap text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
           onClick={onToggleLocale}
         >
           <GlobeIcon />
@@ -64,6 +64,7 @@ export function HeaderView({ locale, onGoHome, onToggleLocale, onOpenSettings }:
           label={t(locale, 'header.settings')}
           icon={<SettingsIcon />}
           onClick={onOpenSettings}
+          data-settings-trigger="true"
           className="rounded-control text-text"
         />
       </div>

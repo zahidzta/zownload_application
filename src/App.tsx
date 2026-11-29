@@ -100,6 +100,33 @@ export function AppView({ locale, page, onBack, onGoHome, onToggleLocale, onOpen
   }, [flowStore])
 
   useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = locale
+    }
+  }, [locale])
+
+  const prevPageRef = useRef(page)
+  useEffect(() => {
+    const previous = prevPageRef.current
+    prevPageRef.current = page
+    if (previous === 'settings' && page === 'main' && typeof document !== 'undefined') {
+      const trigger =
+        document.querySelector<HTMLButtonElement>('header button[data-settings-trigger="true"]') ??
+        document.querySelector<HTMLButtonElement>('header div:last-child button:last-of-type')
+      trigger?.focus()
+    }
+  }, [page])
+
+  const prevStepRef = useRef(step)
+  useEffect(() => {
+    const previous = prevStepRef.current
+    prevStepRef.current = step
+    if (page === 'main' && previous === 'download' && step === 'input' && typeof document !== 'undefined') {
+      document.querySelector<HTMLInputElement>('input[data-url-input="true"]')?.focus()
+    }
+  }, [page, step])
+
+  useEffect(() => {
     return flowStore.getState().connectActivity()
   }, [flowStore])
 
@@ -110,6 +137,25 @@ export function AppView({ locale, page, onBack, onGoHome, onToggleLocale, onOpen
       window.__zownloadAndroid?.setCanGoBack?.(false)
     }
   }, [page, step])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (pageRef.current === 'settings') {
+        event.preventDefault()
+        onBackRef.current()
+        return
+      }
+      if (flowStore.getState().step === 'download' && !flowStore.getState().enqueuing) {
+        event.preventDefault()
+        flowStore.getState().back()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [flowStore])
 
   useEffect(() => {
     const onAndroidBack = () => {
@@ -220,7 +266,10 @@ export default function App() {
   function returnToMain() {
     closeSettings()
     // The header stays mounted while Settings is open, so focus can return to its trigger.
-    document.querySelector<HTMLButtonElement>('header div:last-child button:last-of-type')?.focus()
+    const trigger =
+      document.querySelector<HTMLButtonElement>('header button[data-settings-trigger="true"]') ??
+      document.querySelector<HTMLButtonElement>('header div:last-child button:last-of-type')
+    trigger?.focus()
   }
 
   function goHome() {
