@@ -3,7 +3,7 @@
 
 param(
     [Parameter(Mandatory = $true)]
-    [ValidateSet('a11y', 'diagnostics', 'performance', 'i18n')]
+    [ValidateSet('a11y', 'diagnostics', 'performance', 'i18n', 'visuals-device')]
     [string]$Case
 )
 
@@ -355,4 +355,103 @@ elseif ($Case -eq 'i18n') {
     }
 
     Write-Output 'PASS: Gate 6A V4 i18n parity, FR-62 developer info, external links, and Android notification localization checks passed.'
+}
+elseif ($Case -eq 'visuals-device') {
+    Add-Type -AssemblyName System.Drawing
+    function Assert-PngDimensions {
+        param([string]$RelPath, [int]$ExpectedWidth, [int]$ExpectedHeight)
+        $fullPath = Join-Path $root $RelPath
+        Assert-True (Test-Path -LiteralPath $fullPath -PathType Leaf) "Missing PNG asset: $RelPath"
+        $img = [System.Drawing.Image]::FromFile($fullPath)
+        try {
+            Assert-True ($img.Width -eq $ExpectedWidth -and $img.Height -eq $ExpectedHeight) `
+                "Dimension mismatch for ${RelPath}: expected ${ExpectedWidth}x${ExpectedHeight}, found $($img.Width)x$($img.Height)."
+        }
+        finally {
+            $img.Dispose()
+        }
+    }
+
+    Assert-PngDimensions 'src\assets\zownload-icon.png' 256 256
+    Assert-PngDimensions 'src-tauri\icons\32x32.png' 32 32
+    Assert-PngDimensions 'src-tauri\icons\64x64.png' 64 64
+    Assert-PngDimensions 'src-tauri\icons\128x128.png' 128 128
+    Assert-PngDimensions 'src-tauri\icons\128x128@2x.png' 256 256
+    Assert-PngDimensions 'src-tauri\icons\icon.png' 512 512
+    Assert-PngDimensions 'src-tauri\icons\StoreLogo.png' 50 50
+    Assert-True (Test-Path -LiteralPath (Join-Path $root 'src-tauri\icons\icon.ico') -PathType Leaf) 'Missing src-tauri/icons/icon.ico.'
+    Assert-True (Test-Path -LiteralPath (Join-Path $root 'src-tauri\icons\icon.icns') -PathType Leaf) 'Missing src-tauri/icons/icon.icns.'
+
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $root 'public\zownload-icon.png'))) 'Duplicate public/zownload-icon.png must remain deleted.'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $root 'src-tauri\icons\ios'))) 'Unused src-tauri/icons/ios/ directory must remain deleted.'
+
+    $densities = @{
+        'mipmap-mdpi' = @(48, 108)
+        'mipmap-hdpi' = @(72, 162)
+        'mipmap-xhdpi' = @(96, 216)
+        'mipmap-xxhdpi' = @(144, 324)
+        'mipmap-xxxhdpi' = @(192, 432)
+    }
+    foreach ($density in $densities.Keys) {
+        $launcherDim = $densities[$density][0]
+        $fgDim = $densities[$density][1]
+        foreach ($pair in @(
+            @("ic_launcher.png", $launcherDim),
+            @("ic_launcher_round.png", $launcherDim),
+            @("ic_launcher_foreground.png", $fgDim)
+        )) {
+            $fileName = $pair[0]
+            $dim = [int]$pair[1]
+            $resRel = "src-tauri\gen\android\app\src\main\res\$density\$fileName"
+            $iconsRel = "src-tauri\icons\android\$density\$fileName"
+            Assert-PngDimensions $resRel $dim $dim
+            Assert-PngDimensions $iconsRel $dim $dim
+            $resHash = (Get-FileHash -LiteralPath (Join-Path $root $resRel) -Algorithm SHA256).Hash
+            $iconsHash = (Get-FileHash -LiteralPath (Join-Path $root $iconsRel) -Algorithm SHA256).Hash
+            Assert-True ($resHash -eq $iconsHash) "Android icon mismatch between $resRel and $iconsRel"
+        }
+    }
+
+    foreach ($xmlRel in @(
+        'mipmap-anydpi-v26\ic_launcher.xml',
+        'mipmap-anydpi-v26\ic_launcher_round.xml',
+        'values\ic_launcher_background.xml'
+    )) {
+        $resPath = Join-Path $root "src-tauri\gen\android\app\src\main\res\$xmlRel"
+        $iconsPath = Join-Path $root "src-tauri\icons\android\$xmlRel"
+        Assert-True (Test-Path -LiteralPath $resPath -PathType Leaf) "Missing Android adaptive resource: $resPath"
+        Assert-True (Test-Path -LiteralPath $iconsPath -PathType Leaf) "Missing synced Android icon XML: $iconsPath"
+        Assert-True ((Get-FileHash -LiteralPath $resPath -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $iconsPath -Algorithm SHA256).Hash) `
+            "Android XML mismatch for $xmlRel"
+    }
+
+    $fgsText = Get-Content -LiteralPath (Join-Path $root 'src-tauri\gen\android\app\src\main\java\com\zownload\app\DownloadForegroundService.kt') -Raw -Encoding UTF8
+    Assert-True ($fgsText.Contains('.setSmallIcon(android.R.drawable.stat_sys_download)')) `
+        'DownloadForegroundService.kt must set a valid Android notification small icon.'
+
+    $evidence6a06 = Join-Path $root 'docs\gates\evidence\6a\6a-06-visuals-device.md'
+    Assert-True (Test-Path -LiteralPath $evidence6a06 -PathType Leaf) 'Missing docs/gates/evidence/6a/6a-06-visuals-device.md.'
+
+    Push-Location $root
+    try {
+        & powershell -NoProfile -File 'scripts\check-design.ps1'
+        Assert-True ($LASTEXITCODE -eq 0) "scripts/check-design.ps1 failed with exit code $LASTEXITCODE."
+
+        & npm.cmd run build
+        Assert-True ($LASTEXITCODE -eq 0) "npm run build failed with exit code $LASTEXITCODE."
+
+        $distHtml = Get-Content -LiteralPath (Join-Path $root 'dist\index.html') -Raw -Encoding UTF8
+        Assert-True ($distHtml -match 'href="/assets/zownload-icon-[^"]+\.png"') 'dist/index.html must reference the bundled zownload-icon asset.'
+        Assert-True (-not (Test-Path -LiteralPath (Join-Path $root 'dist\zownload-icon.png'))) 'dist/ must not contain duplicate root zownload-icon.png.'
+        $designCopy = @(Get-ChildItem -LiteralPath (Join-Path $root 'dist') -Recurse -File -Filter '*main-input*' -ErrorAction SilentlyContinue)
+        Assert-True ($designCopy.Count -eq 0) 'dist/ must not bundle docs/design screenshots.'
+
+        & npm.cmd run test:ui
+        Assert-True ($LASTEXITCODE -eq 0) "npm run test:ui failed with exit code $LASTEXITCODE."
+    }
+    finally {
+        Pop-Location
+    }
+
+    Write-Output 'PASS: Gate 6A V5 visual asset audit, responsive en/es consistency, and physical-device evidence checks passed.'
 }
