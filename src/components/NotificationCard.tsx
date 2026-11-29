@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 zahidzta
 
-import { useEffect, useRef } from 'react'
+import { memo, useEffect, useRef } from 'react'
 import type { ErrorNotification } from '../../shared/contract'
 import type { Locale } from '../i18n'
 import { t } from '../i18n'
@@ -15,7 +15,7 @@ interface NotificationCardProps {
   onDismiss?: (id: string) => void
 }
 
-export function NotificationCard({ locale, notifications, busyId = null, onDismiss }: NotificationCardProps) {
+export const NotificationCard = memo(function NotificationCard({ locale, notifications, busyId = null, onDismiss }: NotificationCardProps) {
   const cardRef = useRef<HTMLElement>(null)
   const dismissedId = useRef<string | null>(null)
 
@@ -64,4 +64,4 @@ export function NotificationCard({ locale, notifications, busyId = null, onDismi
       </ul>
     </Card>
   )
-}
+})

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 zahidzta
 
-import { useId } from 'react'
+import { memo, useId } from 'react'
 import { useStore } from 'zustand'
 import type { AnalyzeResult, Quality } from '../../shared/contract'
 import { t, type Locale } from '../i18n'
@@ -15,8 +15,23 @@ interface PlaylistPreviewProps {
   flowStore: DownloadFlowStore
 }
 
-export function PlaylistPreview({ locale, result, flowStore }: PlaylistPreviewProps) {
-  const { format, selectedQuality, enqueuing, selectQuality, back, enqueue } = useStore(flowStore)
+const PlaylistTitleList = memo(function PlaylistTitleList({ titles }: { titles: readonly string[] }) {
+  return (
+    <ol className="m-0 list-decimal space-y-1 pl-8 text-body marker:text-text-muted">
+      {titles.map((title, index) => (
+        <li key={index} className="playlist-entry-item min-w-0 wrap-break-word py-2 pl-2 text-text-strong">{title}</li>
+      ))}
+    </ol>
+  )
+})
+
+export const PlaylistPreview = memo(function PlaylistPreview({ locale, result, flowStore }: PlaylistPreviewProps) {
+  const format = useStore(flowStore, (state) => state.format)
+  const selectedQuality = useStore(flowStore, (state) => state.selectedQuality)
+  const enqueuing = useStore(flowStore, (state) => state.enqueuing)
+  const selectQuality = useStore(flowStore, (state) => state.selectQuality)
+  const back = useStore(flowStore, (state) => state.back)
+  const enqueue = useStore(flowStore, (state) => state.enqueue)
   const titleId = useId()
   const qualityId = useId()
   const listId = useId()
@@ -78,7 +93,7 @@ export function PlaylistPreview({ locale, result, flowStore }: PlaylistPreviewPr
                 </svg>
               </div>
               <button type="button" onClick={() => { void enqueue() }} disabled={enqueuing || !selectedQuality}
-                className="mt-5 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-control bg-primary px-4 text-body font-semibold text-white disabled:cursor-not-allowed disabled:bg-primary-disabled disabled:text-text-muted lg:min-h-12">
+                className="mt-5 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-control bg-primary px-4 text-body font-semibold text-white disabled:cursor-not-allowed disabled:bg-primary-disabled disabled:text-primary-disabled-text lg:min-h-12">
                 <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5 fill-none stroke-current stroke-2">
                   <path d="M12 3v12m0 0 4-4m-4 4-4-4M4 16v4h16v-4" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
@@ -91,15 +106,11 @@ export function PlaylistPreview({ locale, result, flowStore }: PlaylistPreviewPr
       <div className="mt-6 min-w-0 rounded-card border border-border bg-card p-5 lg:p-7">
         <h2 id={listHeadingId} className="text-small font-medium uppercase text-text">{t(locale, 'download.itemsInList')}</h2>
         <div role="region" aria-labelledby={listHeadingId} aria-describedby={listId} tabIndex={0}
-          className="mt-4 max-h-[22rem] overflow-y-auto overscroll-contain rounded-control focus-visible:outline-3 lg:max-h-[26rem]">
+          className="mt-4 max-h-[22rem] overflow-y-auto overscroll-contain rounded-control focus-visible:outline-3 focus-visible:outline-focus lg:max-h-[26rem]">
           <p id={listId} className="sr-only">{countLabel}</p>
-          <ol className="m-0 list-decimal space-y-1 pl-8 text-body marker:text-text-muted">
-            {result.itemTitles.map((title, index) => (
-              <li key={index} className="min-w-0 wrap-break-word py-2 pl-2 text-text-strong">{title}</li>
-            ))}
-          </ol>
+          <PlaylistTitleList titles={result.itemTitles} />
         </div>
       </div>
     </>
   )
-}
+})

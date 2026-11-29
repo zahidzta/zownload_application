@@ -14,7 +14,7 @@ export type IconButtonProps = NativeButtonProps & {
   icon: ReactNode
 }
 
-const buttonClasses = 'inline-flex min-h-11 items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
+const buttonClasses = 'inline-flex min-h-11 items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:cursor-not-allowed disabled:opacity-50'
 
 export function Button({ label, type = 'button', className = '', ...props }: ButtonProps) {
   if (!label.trim()) throw new Error('Button label must not be empty')

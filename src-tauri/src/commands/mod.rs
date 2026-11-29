@@ -91,7 +91,10 @@ impl EventSink for AppHandle {
         // The durable write has already committed. An unavailable webview must not
         // turn a successful command into a reported write failure.
         if let Err(error) = result {
-            eprintln!("could not emit native change event: {error}");
+            crate::diagnostics::log_warn(
+                "events",
+                format!("could not emit native change event: {error}"),
+            );
         }
     }
 }

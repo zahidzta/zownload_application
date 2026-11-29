@@ -525,4 +525,112 @@ mod tests {
         drop(db);
         std::fs::remove_file(path).unwrap();
     }
+
+    #[test]
+    fn handles_120_queue_items_and_500_entry_playlist_snapshot_within_budget() {
+        let path = test_path();
+        let start = std::time::Instant::now();
+        let mut db = Database::open_at(&path).unwrap();
+
+        let entries: Vec<_> = (0..500)
+            .map(|idx| crate::playlist::PlaylistEntry {
+                url: format!("https://example.com/item-{idx}"),
+                title: format!("Playlist Entry {idx:03}"),
+            })
+            .collect();
+        let snapshot = PlaylistSnapshot {
+            entries,
+            next_index: 0,
+        };
+
+        let mut first_id = String::new();
+        let mut playlist_id = String::new();
+        for idx in 0..120 {
+            let is_playlist = idx == 0;
+            let mut row = QueueItem {
+                id: uuid::Uuid::new_v4().to_string(),
+                request: DownloadRequest {
+                    url: format!("https://example.com/q/{idx}"),
+                    format: if is_playlist {
+                        Format::Mp4
+                    } else {
+                        Format::Mp3
+                    },
+                    quality: if is_playlist {
+                        Quality::Max
+                    } else {
+                        Quality::Audio { bitrate: 128 }
+                    },
+                    is_playlist,
+                },
+                title: Some(format!("Queue Item {idx:03}")),
+                thumbnail: None,
+                status: if idx == 1 {
+                    ItemStatus::Downloading
+                } else {
+                    ItemStatus::Queued
+                },
+                progress: if is_playlist {
+                    Progress::Playlist {
+                        done: 0,
+                        failed: 0,
+                        total: 500,
+                        current_title: None,
+                        current_percent: 0.0,
+                    }
+                } else {
+                    Progress::Single { percent: 0.0 }
+                },
+                error: None,
+            };
+            if idx == 0 {
+                playlist_id = row.id.clone();
+            }
+            if idx == 1 {
+                first_id = row.id.clone();
+            }
+            db.insert_queue_item_with_options(&row, None, is_playlist.then_some(false))
+                .unwrap();
+            if is_playlist {
+                db.save_playlist_snapshot(&row.id, "Big Playlist", &snapshot)
+                    .unwrap();
+                row.title = Some("Big Playlist".into());
+                row.progress = Progress::Playlist {
+                    done: 1,
+                    failed: 0,
+                    total: 500,
+                    current_title: Some("Playlist Entry 001".into()),
+                    current_percent: 0.0,
+                };
+                assert!(db.advance_playlist(&row, 0).unwrap());
+            }
+        }
+
+        let loaded = db.get_queue().unwrap();
+        assert_eq!(loaded.len(), 120);
+        assert_eq!(loaded[0].id, playlist_id);
+        assert_eq!(loaded[1].id, first_id);
+
+        let mut active = loaded[1].clone();
+        active.progress = Progress::Single { percent: 64.0 };
+        assert!(db.update_queue_item(&active).unwrap());
+        drop(db);
+
+        let reopened = Database::open_at(&path).unwrap();
+        let after_reopen = reopened.get_queue().unwrap();
+        assert_eq!(after_reopen.len(), 120);
+        assert_eq!(after_reopen[1].status, ItemStatus::Paused);
+        let state = reopened.get_playlist_state(&playlist_id).unwrap().unwrap();
+        let saved_snapshot = state.snapshot.unwrap();
+        assert_eq!(saved_snapshot.entries.len(), 500);
+        assert_eq!(saved_snapshot.next_index, 1);
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(10),
+            "120-item + 500-entry SQLite stress test took {:?}",
+            start.elapsed()
+        );
+
+        drop(reopened);
+        std::fs::remove_file(path).unwrap();
+    }
 }

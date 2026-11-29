@@ -353,25 +353,37 @@ struct TauriAndroidEventSink<R: Runtime> {
 impl<R: Runtime> AndroidEventSink for TauriAndroidEventSink<R> {
     fn emit_item(&self, item: &QueueItem) {
         if let Err(error) = self.app.emit("queue:item-updated", item) {
-            eprintln!("could not emit Android queue update: {error}");
+            crate::diagnostics::log_warn(
+                "android",
+                format!("could not emit Android queue update: {error}"),
+            );
         }
     }
 
     fn emit_removed(&self, id: &str) {
         if let Err(error) = self.app.emit("queue:item-removed", id) {
-            eprintln!("could not emit Android queue removal: {error}");
+            crate::diagnostics::log_warn(
+                "android",
+                format!("could not emit Android queue removal: {error}"),
+            );
         }
     }
 
     fn emit_history_changed(&self) {
         if let Err(error) = self.app.emit("history:changed", ()) {
-            eprintln!("could not emit Android history:changed: {error}");
+            crate::diagnostics::log_warn(
+                "android",
+                format!("could not emit Android history:changed: {error}"),
+            );
         }
     }
 
     fn emit_notifications_changed(&self) {
         if let Err(error) = self.app.emit("error-notifications:changed", ()) {
-            eprintln!("could not emit Android error-notifications:changed: {error}");
+            crate::diagnostics::log_warn(
+                "android",
+                format!("could not emit Android error-notifications:changed: {error}"),
+            );
         }
     }
 }
@@ -435,7 +447,10 @@ pub fn init_queue<R: Runtime>(
             match signal.kind.as_str() {
                 "task_removed" => signal_core.on_task_removed(),
                 "foreground_timeout" => signal_core.on_foreground_timeout(),
-                other => eprintln!("ignoring unknown Android lifecycle signal: {other}"),
+                other => crate::diagnostics::log_warn(
+                    "android",
+                    format!("ignoring unknown Android lifecycle signal: {other}"),
+                ),
             }
         }
         Ok(())
