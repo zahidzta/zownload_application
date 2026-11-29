@@ -36,7 +36,7 @@ export function PlaylistPreview({ locale, result, flowStore }: PlaylistPreviewPr
         <div className="grid min-w-0 gap-6 lg:grid-cols-2 lg:gap-8">
           <div className="min-w-0 rounded-card border border-border bg-field p-5 text-center">
             {result.thumbnail ? (
-              <img src={result.thumbnail} alt="" className="aspect-square w-full rounded-control bg-canvas object-contain" />
+              <img src={result.thumbnail} alt="" referrerPolicy="no-referrer" className="aspect-square w-full rounded-control bg-canvas object-contain" />
             ) : (
               <div role="img" aria-label={t(locale, 'download.thumbnailUnavailable')}
                 className="flex aspect-square w-full items-center justify-center rounded-control bg-canvas p-4 text-small text-text-muted">

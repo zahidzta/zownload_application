@@ -15,12 +15,17 @@
 
 # Zownload Android entrypoints, JNI bridge, foreground service, and MediaStore helpers
 -keep class com.zownload.app.MainActivity { *; }
+-keep class com.zownload.app.MainActivity$* { *; }
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
 -keep class com.zownload.app.AndroidEnginePlugin { *; }
 -keep class com.zownload.app.AndroidEnginePlugin$* { *; }
 -keep class com.zownload.app.NativePythonBridge { *; }
 -keep class com.zownload.app.DownloadForegroundService { *; }
 -keep class com.zownload.app.DownloadForegroundService$* { *; }
 -keep class com.zownload.app.MediaStoreOutputKt { *; }
+-keep class com.zownload.app.SafOutputKt { *; }
 -keep class com.zownload.app.PublishedMediaOutput { *; }
 -keep class com.zownload.app.PendingMediaZip { *; }
 -keep class com.zownload.app.PublishedMediaZip { *; }

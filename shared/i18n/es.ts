@@ -12,6 +12,7 @@ export const es = {
     name: 'zownload',
   },
   header: {
+    home: 'Ir al inicio',
     language: 'Idioma',
     settings: 'Configuración',
     english: 'Inglés',
@@ -25,6 +26,8 @@ export const es = {
   input: {
     title: 'Descargar',
     urlLabel: 'Introduce la URL',
+    clearUrl: 'Borrar URL',
+    sharedUrlPasted: 'La URL se pegó correctamente. Solo selecciona el formato y presiona Convertir.',
     analyze: 'Analizar',
     urlPlaceholder: 'https://...',
     formatLabel: 'Formato',
@@ -89,6 +92,7 @@ export const es = {
     zipPlaylists: 'Descargar una lista de reproducción como archivo .zip',
     downloadFolder: 'Carpeta de descargas',
     systemDownloads: 'Carpeta Descargas del sistema',
+    internalStorage: 'Almacenamiento interno',
     chooseFolder: 'Elegir carpeta',
     choosingFolder: 'Eligiendo carpeta…',
     useSystemDownloads: 'Usar Descargas del sistema',

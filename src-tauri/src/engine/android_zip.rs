@@ -28,7 +28,11 @@ const RECOVERY_FILE: &str = "playlist-zip.recovery";
 const MAX_SUFFIX: u32 = 10_000;
 
 pub(crate) trait PendingArchiveStore: Send + Sync {
-    fn create_pending(&self, display_name: &str) -> Result<PendingZipHandle, AppError>;
+    fn create_pending(
+        &self,
+        display_name: &str,
+        download_dir: Option<&str>,
+    ) -> Result<PendingZipHandle, AppError>;
     fn open_rw(&self, handle: &PendingZipHandle) -> Result<File, AppError>;
     fn publish(
         &self,
@@ -69,7 +73,12 @@ pub(crate) struct AndroidZipOutput<'a, S: PendingArchiveStore + ?Sized> {
 }
 
 impl<'a, S: PendingArchiveStore + ?Sized> AndroidZipOutput<'a, S> {
-    pub fn open(store: &'a S, work_dir: &Path, playlist_title: &str) -> Result<Self, AppError> {
+    pub fn open(
+        store: &'a S,
+        work_dir: &Path,
+        playlist_title: &str,
+        download_dir: Option<&str>,
+    ) -> Result<Self, AppError> {
         fs::create_dir_all(work_dir).map_err(zip_io_error)?;
         let manifest_path = work_dir.join(MANIFEST_FILE);
         let manifest = if manifest_path.exists() {
@@ -77,7 +86,7 @@ impl<'a, S: PendingArchiveStore + ?Sized> AndroidZipOutput<'a, S> {
         } else {
             let base_name = safe_component(playlist_title);
             let initial_name = format!("{base_name}.zip");
-            let pending = store.create_pending(&initial_name)?;
+            let pending = store.create_pending(&initial_name, download_dir)?;
             let manifest = Manifest {
                 uri: pending.uri,
                 display_name: pending.display_name,
@@ -649,6 +658,7 @@ mod tests {
     struct MockPendingArchiveStore {
         root: PathBuf,
         existing_downloads: Mutex<Vec<String>>,
+        requested_dirs: Mutex<Vec<Option<String>>>,
         fail_open_with: Mutex<Option<ErrorCode>>,
         published: Mutex<Vec<PublishedZipResult>>,
         deleted: Mutex<Vec<String>>,
@@ -660,6 +670,7 @@ mod tests {
             Self {
                 root,
                 existing_downloads: Mutex::new(Vec::new()),
+                requested_dirs: Mutex::new(Vec::new()),
                 fail_open_with: Mutex::new(None),
                 published: Mutex::new(Vec::new()),
                 deleted: Mutex::new(Vec::new()),
@@ -676,7 +687,15 @@ mod tests {
     }
 
     impl PendingArchiveStore for MockPendingArchiveStore {
-        fn create_pending(&self, display_name: &str) -> Result<PendingZipHandle, AppError> {
+        fn create_pending(
+            &self,
+            display_name: &str,
+            download_dir: Option<&str>,
+        ) -> Result<PendingZipHandle, AppError> {
+            self.requested_dirs
+                .lock()
+                .unwrap()
+                .push(download_dir.map(str::to_owned));
             let mut existing = self.existing_downloads.lock().unwrap();
             let chosen = if !existing.contains(&display_name.to_string()) {
                 display_name.to_string()
@@ -754,7 +773,7 @@ mod tests {
         fs::write(&media1, b"first-audio-bytes").unwrap();
         fs::write(&media2, b"second-audio-bytes").unwrap();
 
-        let mut zip = AndroidZipOutput::open(&store, &work, "My Mix").unwrap();
+        let mut zip = AndroidZipOutput::open(&store, &work, "My Mix", None).unwrap();
         let first = zip.append_entry(0, "Track", &media1).unwrap();
         assert_eq!(first.name, "Track.mp3");
         assert!(!media1.exists(), "work file must be removed immediately");
@@ -808,7 +827,7 @@ mod tests {
         fs::write(&media1, b"entry-one-payload").unwrap();
         fs::write(&media2, b"entry-two-payload").unwrap();
 
-        let mut zip = AndroidZipOutput::open(&store, &work, "Mix").unwrap();
+        let mut zip = AndroidZipOutput::open(&store, &work, "Mix", None).unwrap();
         assert_eq!(zip.manifest.display_name, "Mix (1).zip");
         zip.append_entry(0, "One", &media1).unwrap();
         let handle = zip.handle();
@@ -824,7 +843,7 @@ mod tests {
         file.sync_all().unwrap();
         drop(file);
 
-        let mut reopened = AndroidZipOutput::open(&store, &work, "Mix").unwrap();
+        let mut reopened = AndroidZipOutput::open(&store, &work, "Mix", None).unwrap();
         assert_eq!(reopened.committed_entries().len(), 1);
         assert_eq!(reopened.archive_len, committed_len);
         reopened.append_entry(1, "Two", &media2).unwrap();
@@ -844,7 +863,7 @@ mod tests {
         let store = MockPendingArchiveStore::new(root.join("downloads"));
         let work = root.join("work");
 
-        let mut zip = AndroidZipOutput::open(&store, &work, "Empty").unwrap();
+        let mut zip = AndroidZipOutput::open(&store, &work, "Empty", None).unwrap();
         assert!(zip.finalize().unwrap().is_none());
         assert!(store.published.lock().unwrap().is_empty());
         assert_eq!(store.deleted.lock().unwrap().len(), 1);
@@ -852,13 +871,22 @@ mod tests {
 
         // Disk-full error maps cleanly and remove_incomplete cleans up.
         *store.fail_open_with.lock().unwrap() = Some(ErrorCode::DiskFull);
-        let err = match AndroidZipOutput::open(&store, &work, "Fail") {
+        let err = match AndroidZipOutput::open(&store, &work, "Fail", None) {
             Ok(_) => panic!("expected disk_full error"),
             Err(error) => error,
         };
         assert_eq!(err.code, ErrorCode::DiskFull);
         AndroidZipOutput::remove_unrecoverable_pending(&store, &work).unwrap();
         assert_eq!(store.deleted.lock().unwrap().len(), 2);
+
+        let custom_dir =
+            "content://com.android.externalstorage.documents/tree/primary%3AMusic%2FZownload";
+        let mut custom = AndroidZipOutput::open(&store, &work, "Custom", Some(custom_dir)).unwrap();
+        assert!(custom.finalize().unwrap().is_none());
+        assert_eq!(
+            store.requested_dirs.lock().unwrap().last().cloned(),
+            Some(Some(custom_dir.to_owned()))
+        );
         let _ = fs::remove_dir_all(root);
     }
 }

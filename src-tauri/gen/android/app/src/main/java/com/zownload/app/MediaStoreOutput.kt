@@ -425,7 +425,7 @@ internal fun isExpectedPublishedDisplayName(
     return number.isNotEmpty() && number.all(Char::isDigit) && number.toIntOrNull()?.let { it >= 1 } == true
 }
 
-private fun isSafeDisplayName(name: String, extension: String): Boolean =
+internal fun isSafeDisplayName(name: String, extension: String): Boolean =
     name.endsWith(".$extension") &&
         name.isNotBlank() &&
         name.length <= 255 &&
@@ -433,7 +433,7 @@ private fun isSafeDisplayName(name: String, extension: String): Boolean =
         name != ".." &&
         name.none { it.isISOControl() || it in "<>:\"/\\|?*" }
 
-private fun copyAndCount(input: InputStream, output: OutputStream): Long {
+internal fun copyAndCount(input: InputStream, output: OutputStream): Long {
     val buffer = ByteArray(32 * 1024)
     var total = 0L
     while (true) {
@@ -444,7 +444,7 @@ private fun copyAndCount(input: InputStream, output: OutputStream): Long {
     }
 }
 
-private fun mapMediaStoreFailure(error: Exception): EngineBridgeException {
+internal fun mapMediaStoreFailure(error: Exception): EngineBridgeException {
     if (error is EngineBridgeException) return error
     var cause: Throwable? = error
     while (cause != null) {

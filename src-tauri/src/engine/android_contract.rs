@@ -78,8 +78,26 @@ pub(crate) struct EngineProgress {
 pub(crate) struct DownloadResult {
     pub path: PathBuf,
     pub title: String,
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub display_title: Option<String>,
     pub thumbnail: Option<String>,
     pub bytes: u64,
+}
+
+impl DownloadResult {
+    pub fn resolved_display_title(&self) -> String {
+        if let Some(display) = self
+            .display_title
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            return crate::format_display_title(None, display);
+        }
+        crate::format_display_title(self.author.as_deref(), &self.title)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -265,7 +283,8 @@ pub(crate) fn safe_zip_name(title: &str) -> String {
 }
 
 fn sanitize_stem(title: &str) -> String {
-    let stem = title
+    let clean = crate::strip_media_extension(title);
+    let stem = clean
         .chars()
         .map(|character| {
             if character.is_control()

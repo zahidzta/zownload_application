@@ -6,6 +6,7 @@ import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { expect, test, vi } from 'vitest'
 import { AppView } from '../../src/App'
+import { formatDownloadDir } from '../../src/components/SettingsShell'
 import type { Locale } from '../../src/i18n'
 import { createDownloadFlowStore } from '../../src/state/downloadFlow'
 import { createMemoryMockStorage } from '../../src/transport/mockStorage'
@@ -55,26 +56,84 @@ test('Settings choices persist, picker cancellation leaves the path alone, and l
   })
 })
 
-test('Android hides folder selection and engine update remains separate from app updates', async () => {
+test('formatDownloadDir formats desktop paths and Android SAF tree URIs cleanly', () => {
+  expect(formatDownloadDir('C:/Media/Zownload', 'en')).toBe('C:/Media/Zownload')
+  expect(
+    formatDownloadDir(
+      'content://com.android.externalstorage.documents/tree/primary%3AMusic%2FZownload',
+      'en',
+    ),
+  ).toBe('Music/Zownload')
+  expect(
+    formatDownloadDir('content://com.android.externalstorage.documents/tree/primary%3A', 'en'),
+  ).toBe('Internal storage')
+  expect(
+    formatDownloadDir('content://com.android.externalstorage.documents/tree/primary%3A', 'es'),
+  ).toBe('Almacenamiento interno')
+  expect(
+    formatDownloadDir('content://com.android.externalstorage.documents/tree/1234-5678%3AMedia%2FAudio', 'en'),
+  ).toBe('1234-5678/Media/Audio')
+  expect(
+    formatDownloadDir('content://com.android.externalstorage.documents/tree/raw%3A%2Fstorage%2Femulated%2F0%2FDownload%2FMix', 'en'),
+  ).toBe('Download/Mix')
+})
+
+test('Android picks, displays, persists, and resets download folder while keeping engine and app updates separate', async () => {
   const userAgent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Linux; Android 15)')
-  const store = createDownloadFlowStore(createSimulatorTransport())
-  render(<AppView locale="en" page="settings" flowStore={store}
-    onBack={() => {}} onOpenSettings={() => {}} onToggleLocale={() => {}} />)
-  expect(screen.queryByRole('button', { name: 'Choose folder' })).toBeNull()
-  expect(screen.queryByText('Download folder')).toBeNull()
-  await userEvent.setup().click(screen.getByRole('button', { name: 'Check engine update' }))
-  await waitFor(() => {
-    expect(screen.getAllByRole('status').some((status) =>
-      status.textContent?.includes('Engine update available:'))).toBe(true)
+  const previousAndroid = window.__zownloadAndroid
+  const storage = createMemoryMockStorage()
+  const store = createDownloadFlowStore(createSimulatorTransport({ storage }))
+  const treeUri = 'content://com.android.externalstorage.documents/tree/primary%3AMusic%2FZownload'
+  let nextResult: { uri: string | null; error: string | null } = { uri: null, error: null }
+  const pickDownloadFolder = vi.fn(() => {
+    window.dispatchEvent(new CustomEvent('zownload:folder-picked', { detail: nextResult }))
   })
-  await userEvent.setup().click(screen.getByRole('button', { name: 'Update engine' }))
-  await waitFor(() => {
-    expect(screen.getAllByRole('status').some((status) =>
-      status.textContent?.includes('Engine update completed:'))).toBe(true)
-  })
-  expect(screen.getByRole('heading', { name: 'Zownload updates' })).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Update Zownload' })).toBeNull()
-  userAgent.mockRestore()
+  window.__zownloadAndroid = { pickDownloadFolder }
+  try {
+    render(<AppView locale="en" page="settings" flowStore={store}
+      onBack={() => {}} onOpenSettings={() => {}} onToggleLocale={() => {}} />)
+    const user = userEvent.setup()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Choose folder' }).hasAttribute('disabled')).toBe(false))
+    expect(screen.getByText('Download folder')).toBeTruthy()
+    expect(screen.getByText('System Downloads folder')).toBeTruthy()
+
+    // Cancelling leaves the default untouched.
+    await user.click(screen.getByRole('button', { name: 'Choose folder' }))
+    await waitFor(() => expect(pickDownloadFolder).toHaveBeenCalledTimes(1))
+    expect(store.getState().settings?.downloadDir).toBeNull()
+
+    // Reporting an error displays the inline picker alert.
+    nextResult = { uri: null, error: 'permission_denied' }
+    await user.click(screen.getByRole('button', { name: 'Choose folder' }))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Could not open the folder picker.'))
+
+    // Selecting a tree URI saves it and displays the human-readable path.
+    nextResult = { uri: treeUri, error: null }
+    await user.click(screen.getByRole('button', { name: 'Choose folder' }))
+    await waitFor(() => expect(store.getState().settings?.downloadDir).toBe(treeUri))
+    expect(screen.getByText('Music/Zownload')).toBeTruthy()
+
+    // Resetting restores the system Downloads default.
+    await user.click(screen.getByRole('button', { name: 'Use system Downloads' }))
+    await waitFor(() => expect(store.getState().settings?.downloadDir).toBeNull())
+    expect(screen.getByText('System Downloads folder')).toBeTruthy()
+
+    await user.click(screen.getByRole('button', { name: 'Check engine update' }))
+    await waitFor(() => {
+      expect(screen.getAllByRole('status').some((status) =>
+        status.textContent?.includes('Engine update available:'))).toBe(true)
+    })
+    await user.click(screen.getByRole('button', { name: 'Update engine' }))
+    await waitFor(() => {
+      expect(screen.getAllByRole('status').some((status) =>
+        status.textContent?.includes('Engine update completed:'))).toBe(true)
+    })
+    expect(screen.getByRole('heading', { name: 'Zownload updates' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Update Zownload' })).toBeNull()
+  } finally {
+    window.__zownloadAndroid = previousAndroid
+    userAgent.mockRestore()
+  }
 })
 
 test('stable app update action persists across UI recreation and runs only after the user clicks it', async () => {

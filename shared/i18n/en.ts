@@ -20,6 +20,7 @@ export const en = {
     name: 'zownload',
   },
   header: {
+    home: 'Go to home',
     language: 'Language',
     settings: 'Settings',
     english: 'English',
@@ -33,6 +34,8 @@ export const en = {
   input: {
     title: 'Download',
     urlLabel: 'Enter URL',
+    clearUrl: 'Clear URL',
+    sharedUrlPasted: 'URL pasted successfully. Just select the format and press Convert.',
     analyze: 'Analyze',
     urlPlaceholder: 'https://...',
     formatLabel: 'Format',
@@ -97,6 +100,7 @@ export const en = {
     zipPlaylists: 'Download a playlist as a .zip file',
     downloadFolder: 'Download folder',
     systemDownloads: 'System Downloads folder',
+    internalStorage: 'Internal storage',
     chooseFolder: 'Choose folder',
     choosingFolder: 'Choosing folder…',
     useSystemDownloads: 'Use system Downloads',

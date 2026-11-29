@@ -19,8 +19,18 @@ import { tauriTransport } from './transport/tauri'
 import type { AppTransport } from './transport/types'
 import { isTauri } from '@tauri-apps/api/core'
 import { useStore } from 'zustand'
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { t } from './i18n'
+
+declare global {
+  interface Window {
+    __zownloadAndroid?: {
+      setCanGoBack?: (canGoBack: boolean) => void
+      consumePendingSharedUrl?: () => string | null
+      pickDownloadFolder?: () => void
+    }
+  }
+}
 
 function runningMockStorage() {
   try {
@@ -50,6 +60,7 @@ interface AppViewProps {
   locale: Locale
   page: ShellPage
   onBack: () => void
+  onGoHome?: () => void
   onToggleLocale: () => void
   onOpenSettings: () => void
   flowStore?: DownloadFlowStore
@@ -57,7 +68,7 @@ interface AppViewProps {
   pickFolder?: FolderPicker
 }
 
-export function AppView({ locale, page, onBack, onToggleLocale, onOpenSettings, flowStore = appFlowStore,
+export function AppView({ locale, page, onBack, onGoHome, onToggleLocale, onOpenSettings, flowStore = appFlowStore,
   isAndroid, pickFolder }: AppViewProps) {
   const step = useStore(flowStore, (state) => state.step)
   const result = useStore(flowStore, (state) => state.result)
@@ -69,12 +80,74 @@ export function AppView({ locale, page, onBack, onToggleLocale, onOpenSettings, 
   const notificationActionId = useStore(flowStore, (state) => state.notificationActionId)
   const syncError = useStore(flowStore, (state) => state.syncError)
   const actionError = useStore(flowStore, (state) => state.actionError)
+
+  const pageRef = useRef(page)
+  pageRef.current = page
+  const onBackRef = useRef(onBack)
+  onBackRef.current = onBack
+  const onGoHomeRef = useRef(onGoHome)
+  onGoHomeRef.current = onGoHome
+
+  const handleGoHome = useCallback(() => {
+    if (onGoHomeRef.current) {
+      onGoHomeRef.current()
+      return
+    }
+    if (pageRef.current === 'settings') onBackRef.current()
+    if (flowStore.getState().step !== 'input' && !flowStore.getState().enqueuing) {
+      flowStore.getState().back()
+    }
+  }, [flowStore])
+
   useEffect(() => {
     return flowStore.getState().connectActivity()
   }, [flowStore])
+
+  useEffect(() => {
+    const canGoBack = page === 'settings' || step === 'download'
+    window.__zownloadAndroid?.setCanGoBack?.(canGoBack)
+    return () => {
+      window.__zownloadAndroid?.setCanGoBack?.(false)
+    }
+  }, [page, step])
+
+  useEffect(() => {
+    const onAndroidBack = () => {
+      if (pageRef.current === 'settings') {
+        onBackRef.current()
+        return
+      }
+      if (flowStore.getState().step !== 'input' && !flowStore.getState().enqueuing) {
+        flowStore.getState().back()
+      }
+    }
+    window.addEventListener('zownload:android-back', onAndroidBack)
+    return () => {
+      window.removeEventListener('zownload:android-back', onAndroidBack)
+    }
+  }, [flowStore])
+
+  useEffect(() => {
+    const applySharedUrl = (candidate?: string | null) => {
+      const url = (candidate ?? window.__zownloadAndroid?.consumePendingSharedUrl?.())?.trim()
+      if (!url) return
+      if (pageRef.current === 'settings') onBackRef.current()
+      flowStore.getState().receiveSharedUrl(url)
+    }
+    applySharedUrl()
+    const onSharedUrl = (event: Event) => {
+      const detail = event instanceof CustomEvent && typeof event.detail === 'string' ? event.detail : null
+      applySharedUrl(detail)
+    }
+    window.addEventListener('zownload:shared-url', onSharedUrl)
+    return () => {
+      window.removeEventListener('zownload:shared-url', onSharedUrl)
+    }
+  }, [flowStore])
+
   return (
     <>
-      <HeaderView locale={locale} onToggleLocale={onToggleLocale} onOpenSettings={onOpenSettings} />
+      <HeaderView locale={locale} onGoHome={handleGoHome} onToggleLocale={onToggleLocale} onOpenSettings={onOpenSettings} />
       <div hidden={page !== 'main'}>
         {syncError && (
           <div className="mx-auto w-full max-w-[86.25rem] px-shell-inline pt-card xl:px-0">
@@ -147,7 +220,17 @@ export default function App() {
   function returnToMain() {
     closeSettings()
     // The header stays mounted while Settings is open, so focus can return to its trigger.
-    document.querySelector<HTMLButtonElement>('header button:last-of-type')?.focus()
+    document.querySelector<HTMLButtonElement>('header div:last-child button:last-of-type')?.focus()
+  }
+
+  function goHome() {
+    closeSettings()
+    if (!appFlowStore.getState().enqueuing) {
+      appFlowStore.getState().back()
+    }
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0 })
+    }
   }
 
   return (
@@ -155,6 +238,7 @@ export default function App() {
       locale={locale}
       page={page}
       onBack={returnToMain}
+      onGoHome={goHome}
       onToggleLocale={changeLocale}
       onOpenSettings={openSettings}
     />

@@ -13,6 +13,7 @@ export interface DownloadFlowState {
   format: Format
   analyzing: boolean
   error: AppError | null
+  sharedUrlNotice: boolean
   result: AnalyzeResult | null
   selectedQuality: Quality | null
   enqueuing: boolean
@@ -33,6 +34,7 @@ export interface DownloadFlowState {
   historyActionId: number | 'clear' | null
   notificationActionId: string | null
   setUrl: (url: string) => void
+  receiveSharedUrl: (url: string) => void
   setFormat: (format: Format) => void
   analyze: () => Promise<void>
   selectQuality: (quality: Quality) => void
@@ -112,6 +114,7 @@ export function createDownloadFlowStore(transport: AppTransport) {
     format: 'mp3',
     analyzing: false,
     error: null,
+    sharedUrlNotice: false,
     result: null,
     selectedQuality: null,
     enqueuing: false,
@@ -134,7 +137,21 @@ export function createDownloadFlowStore(transport: AppTransport) {
     setUrl(url) {
       if (get().enqueuing || get().url === url) return
       analysisVersion++
-      set({ url, step: 'input', analyzing: false, error: null, result: null, selectedQuality: null })
+      set({ url, step: 'input', analyzing: false, error: null, sharedUrlNotice: false, result: null, selectedQuality: null })
+    },
+    receiveSharedUrl(url) {
+      const trimmed = url.trim()
+      if (get().enqueuing || !trimmed) return
+      analysisVersion++
+      set({
+        url: trimmed,
+        step: 'input',
+        analyzing: false,
+        error: null,
+        result: null,
+        selectedQuality: null,
+        sharedUrlNotice: true,
+      })
     },
     setFormat(format) {
       if (get().enqueuing || get().format === format) return
@@ -150,7 +167,7 @@ export function createDownloadFlowStore(transport: AppTransport) {
       if (get().analyzing || get().enqueuing) return
       const url = get().url.trim()
       const version = ++analysisVersion
-      set({ step: 'input', analyzing: true, error: null, result: null, selectedQuality: null })
+      set({ step: 'input', analyzing: true, error: null, sharedUrlNotice: false, result: null, selectedQuality: null })
       try {
         const result = await transport.call('analyze_url', { url })
         if (version !== analysisVersion) return
@@ -170,13 +187,13 @@ export function createDownloadFlowStore(transport: AppTransport) {
     },
     back() {
       analysisVersion++
-      set({ step: 'input', analyzing: false, error: null, result: null, selectedQuality: null })
+      set({ step: 'input', analyzing: false, error: null, sharedUrlNotice: false, result: null, selectedQuality: null })
     },
     async enqueue() {
       const { result, format, selectedQuality, enqueuing } = get()
       if (enqueuing || !result || !selectedQuality ||
           !qualityIsAvailable(result, format, selectedQuality)) return null
-      set({ enqueuing: true, error: null })
+      set({ enqueuing: true, error: null, sharedUrlNotice: false })
       let id: string
       try {
         id = await transport.call('enqueue_download', { request: {
@@ -186,12 +203,12 @@ export function createDownloadFlowStore(transport: AppTransport) {
           isPlaylist: result.kind === 'playlist',
         } })
         set({
-          step: 'input', url: '', format: 'mp3', analyzing: false, error: null,
+          step: 'input', url: '', format: 'mp3', analyzing: false, error: null, sharedUrlNotice: false,
           result: null, selectedQuality: null, enqueuing: false,
         })
       } catch (reason) {
         set({
-          step: 'input', analyzing: false, error: appError(reason),
+          step: 'input', analyzing: false, error: appError(reason), sharedUrlNotice: false,
           result: null, selectedQuality: null, enqueuing: false,
         })
         return null

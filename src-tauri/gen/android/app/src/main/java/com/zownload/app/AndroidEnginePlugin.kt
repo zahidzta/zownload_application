@@ -47,6 +47,7 @@ class AndroidDownloadRequestArgs {
 class AndroidDownloadOneArgs {
     lateinit var operationId: String
     lateinit var request: AndroidDownloadRequestArgs
+    var album: String? = null
     var onProgress: Channel? = null
 }
 
@@ -60,11 +61,13 @@ class AndroidPublishOutputArgs {
     lateinit var path: String
     lateinit var displayName: String
     lateinit var format: String
+    var downloadDir: String? = null
 }
 
 @InvokeArg
 class AndroidCreatePendingZipArgs {
     lateinit var displayName: String
+    var downloadDir: String? = null
 }
 
 @InvokeArg
@@ -75,6 +78,7 @@ class AndroidOpenPendingZipArgs {
 @InvokeArg
 class AndroidPublishPendingZipArgs {
     lateinit var uri: String
+    var displayName: String? = null
     var expectedBytes: Long = 0
 }
 
@@ -198,6 +202,7 @@ class AndroidEnginePlugin(private val activity: Activity) : Plugin(activity) {
         val outputDirectory = File(appContext.cacheDir, "zownload-engine/${args.operationId}")
         val outputTemplate = File(outputDirectory, "%(title).200B [%(id)s].%(ext)s").absolutePath
         val request = requestJson(args.request)
+        args.album?.takeIf { it.isNotBlank() }?.let { request.put("album", it) }
         runOnWorker(invoke) {
             adapter.downloadOne(request, args.operationId, outputTemplate) { progress ->
                 try {
@@ -240,12 +245,23 @@ class AndroidEnginePlugin(private val activity: Activity) : Plugin(activity) {
             if (!source.path.startsWith(cacheRoot.path + File.separator)) {
                 throw EngineBridgeException("engine_missing", "Android output is outside the private engine cache")
             }
-            val published = publishMediaStoreOutput(
-                appContext,
-                source,
-                args.displayName,
-                args.format,
-            )
+            val targetDir = args.downloadDir?.trim()?.takeIf { it.isNotEmpty() }
+            val published = if (targetDir != null) {
+                publishSafOutput(
+                    appContext,
+                    targetDir,
+                    source,
+                    args.displayName,
+                    args.format,
+                )
+            } else {
+                publishMediaStoreOutput(
+                    appContext,
+                    source,
+                    args.displayName,
+                    args.format,
+                )
+            }
             JSONObject()
                 .put("displayName", published.displayName)
                 .put("mimeType", published.mimeType)
@@ -262,7 +278,12 @@ class AndroidEnginePlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
         runOnWorker(invoke) {
-            val pending = createPendingMediaStoreZip(appContext, args.displayName)
+            val targetDir = args.downloadDir?.trim()?.takeIf { it.isNotEmpty() }
+            val pending = if (targetDir != null) {
+                createPendingSafZip(appContext, targetDir, args.displayName)
+            } else {
+                createPendingMediaStoreZip(appContext, args.displayName)
+            }
             JSONObject()
                 .put("uri", pending.uri)
                 .put("displayName", pending.displayName)
@@ -278,7 +299,11 @@ class AndroidEnginePlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
         runOnWorker(invoke) {
-            val fd = openPendingMediaStoreZipFd(appContext, args.uri)
+            val fd = if (isSafUri(args.uri)) {
+                openPendingSafZipFd(appContext, args.uri)
+            } else {
+                openPendingMediaStoreZipFd(appContext, args.uri)
+            }
             JSONObject().put("fd", fd)
         }
     }
@@ -292,11 +317,20 @@ class AndroidEnginePlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
         runOnWorker(invoke) {
-            val published = publishPendingMediaStoreZip(
-                appContext,
-                args.uri,
-                args.expectedBytes,
-            )
+            val published = if (isSafUri(args.uri)) {
+                publishPendingSafZip(
+                    appContext,
+                    args.uri,
+                    args.displayName,
+                    args.expectedBytes,
+                )
+            } else {
+                publishPendingMediaStoreZip(
+                    appContext,
+                    args.uri,
+                    args.expectedBytes,
+                )
+            }
             JSONObject()
                 .put("uri", published.uri)
                 .put("displayName", published.displayName)
@@ -313,7 +347,11 @@ class AndroidEnginePlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
         runOnWorker(invoke) {
-            val deleted = deletePendingMediaStoreZip(appContext, args.uri)
+            val deleted = if (isSafUri(args.uri)) {
+                deletePendingSafZip(appContext, args.uri)
+            } else {
+                deletePendingMediaStoreZip(appContext, args.uri)
+            }
             JSONObject().put("deleted", deleted)
         }
     }

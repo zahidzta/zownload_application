@@ -61,7 +61,7 @@ export function SinglePreview({ locale, result, flowStore }: SinglePreviewProps)
       <section aria-labelledby={titleId} className="min-w-0 overflow-hidden rounded-card border border-border bg-field">
         <div className="flex min-w-0 gap-5 p-5 lg:gap-6 lg:p-6">
           {result.thumbnail ? (
-            <img src={result.thumbnail} alt="" className="size-[5.75rem] shrink-0 rounded-control bg-canvas object-cover lg:size-[7.5rem]" />
+            <img src={result.thumbnail} alt="" referrerPolicy="no-referrer" className="size-[5.75rem] shrink-0 rounded-control bg-canvas object-cover lg:size-[7.5rem]" />
           ) : (
             <div role="img" aria-label={t(locale, 'download.thumbnailUnavailable')}
               className="flex size-[5.75rem] shrink-0 items-center justify-center rounded-control bg-canvas p-2 text-center text-small text-text-muted lg:size-[7.5rem]">

@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 zahidzta
 
 import { useState } from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import type { AnalyzeResult } from '../../shared/contract'
 import App, { AppView } from '../../src/App'
 import type { DownloadFlowStore } from '../../src/components/InputCard'
@@ -94,7 +94,7 @@ test('analyzing blocks duplicate submission and translated errors stay below the
   pending.reject({ code: 'invalid_url', detail: 'synthetic test error' })
   const error = await screen.findByRole('alert')
   expect(error.textContent).toBe('Enter a valid URL.')
-  expect(error.previousElementSibling).toBe(url)
+  expect(error.previousElementSibling?.contains(url)).toBe(true)
   expect(url.getAttribute('aria-describedby')).toBe(error.id)
   expect(url.getAttribute('aria-invalid')).toBe('true')
   expect(flowStore.getState().step).toBe('input')
@@ -128,4 +128,113 @@ test('the running mock keeps its loading state visible before showing an error',
   await user.click(screen.getByRole('button', { name: 'Convert' }))
   expect((screen.getByRole('button', { name: 'Analyzing' }) as HTMLButtonElement).disabled).toBe(true)
   expect((await screen.findByRole('alert')).textContent).toBe('Enter a valid URL.')
+})
+
+test('clear URL button removes text and restores focus to the input', async () => {
+  const user = userEvent.setup()
+  const flowStore = createDownloadFlowStore(createSimulatorTransport())
+  render(<TestApp flowStore={flowStore} />)
+
+  const url = screen.getByRole('textbox', { name: 'Enter URL' }) as HTMLInputElement
+  expect(screen.queryByRole('button', { name: 'Clear URL' })).toBeNull()
+
+  await user.type(url, 'https://youtu.be/uW13KuRrg1g')
+  const clear = screen.getByRole('button', { name: 'Clear URL' })
+  await user.click(clear)
+
+  expect(url.value).toBe('')
+  expect(document.activeElement).toBe(url)
+  expect(screen.queryByRole('button', { name: 'Clear URL' })).toBeNull()
+})
+
+test('Android back event returns to Input from Settings, single preview, and playlist preview', async () => {
+  const user = userEvent.setup()
+  const setCanGoBack = vi.fn()
+  window.__zownloadAndroid = { setCanGoBack }
+  try {
+    const flowStore = createDownloadFlowStore(createSimulatorTransport())
+    function ShellTest() {
+      const page = useShellStore((state) => state.page)
+      return (
+        <AppView
+          locale="en"
+          page={page}
+          onBack={() => useShellStore.getState().closeSettings()}
+          onOpenSettings={() => useShellStore.getState().openSettings()}
+          onToggleLocale={() => {}}
+          flowStore={flowStore}
+        />
+      )
+    }
+    useShellStore.setState({ locale: 'en', page: 'main' })
+    render(<ShellTest />)
+    expect(setCanGoBack).toHaveBeenLastCalledWith(false)
+
+    await user.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(setCanGoBack).toHaveBeenLastCalledWith(true)
+    act(() => { window.dispatchEvent(new CustomEvent('zownload:android-back')) })
+    expect(useShellStore.getState().page).toBe('main')
+    expect(setCanGoBack).toHaveBeenLastCalledWith(false)
+
+    await user.type(screen.getByRole('textbox', { name: 'Enter URL' }), analysisUrls.single)
+    await user.click(screen.getByRole('button', { name: 'Convert' }))
+    await waitFor(() => expect(flowStore.getState().step).toBe('download'))
+    expect(setCanGoBack).toHaveBeenLastCalledWith(true)
+    act(() => { window.dispatchEvent(new CustomEvent('zownload:android-back')) })
+    expect(flowStore.getState().step).toBe('input')
+    expect(setCanGoBack).toHaveBeenLastCalledWith(false)
+
+    await user.click(screen.getByRole('button', { name: 'Clear URL' }))
+    await user.type(screen.getByRole('textbox', { name: 'Enter URL' }), analysisUrls.playlist)
+    await user.click(screen.getByRole('button', { name: 'Convert' }))
+    await waitFor(() => expect(flowStore.getState().result?.kind).toBe('playlist'))
+    expect(setCanGoBack).toHaveBeenLastCalledWith(true)
+    act(() => { window.dispatchEvent(new CustomEvent('zownload:android-back')) })
+    expect(flowStore.getState().step).toBe('input')
+  } finally {
+    delete window.__zownloadAndroid
+  }
+})
+
+test('Android shared URLs populate the input on cold and warm starts with translated notice', async () => {
+  const flowStore = createDownloadFlowStore(createSimulatorTransport())
+  let pending: string | null = 'https://youtu.be/uW13KuRrg1g'
+  window.__zownloadAndroid = {
+    consumePendingSharedUrl: () => {
+      const value = pending
+      pending = null
+      return value
+    },
+  }
+  try {
+    useShellStore.setState({ locale: 'es', page: 'settings' })
+    function LocaleShell() {
+      const locale = useShellStore((state) => state.locale)
+      const page = useShellStore((state) => state.page)
+      return (
+        <AppView
+          locale={locale}
+          page={page}
+          onBack={() => useShellStore.getState().closeSettings()}
+          onOpenSettings={() => useShellStore.getState().openSettings()}
+          onToggleLocale={() => {}}
+          flowStore={flowStore}
+        />
+      )
+    }
+    render(<LocaleShell />)
+    const url = screen.getByRole('textbox', { name: 'Introduce la URL' }) as HTMLInputElement
+    expect(url.value).toBe('https://youtu.be/uW13KuRrg1g')
+    expect(useShellStore.getState().page).toBe('main')
+    expect(screen.getByRole('status').textContent).toBe('La URL se pegó correctamente. Solo selecciona el formato y presiona Convertir.')
+
+    act(() => { useShellStore.setState({ locale: 'en', page: 'settings' }) })
+    pending = 'https://www.youtube.com/playlist?list=PL6B3937A5D230E335'
+    act(() => { window.dispatchEvent(new CustomEvent('zownload:shared-url')) })
+    expect((screen.getByRole('textbox', { name: 'Enter URL' }) as HTMLInputElement).value).toBe('https://www.youtube.com/playlist?list=PL6B3937A5D230E335')
+    expect(useShellStore.getState().page).toBe('main')
+    expect(screen.getByRole('status').textContent).toBe('URL pasted successfully. Just select the format and press Convert.')
+  } finally {
+    delete window.__zownloadAndroid
+  }
 })

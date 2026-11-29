@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 zahidzta
 
+import zownloadIcon from '../assets/zownload-icon.png'
 import { t } from '../i18n'
 import type { Locale } from '../i18n'
 import { useShellStore } from '../state/shell'
@@ -8,9 +9,7 @@ import { IconButton } from './ui/Button'
 
 function Logo() {
   return (
-    <svg aria-hidden="true" className="h-7 w-7 shrink-0 text-primary" viewBox="0 0 32 32" fill="none">
-      <path d="M5 6h19L8 26h19M17 6l8 20M7 19h11" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
+    <img src={zownloadIcon} alt="" aria-hidden="true" className="h-7 w-7 shrink-0 object-contain" />
   )
 }
 
@@ -34,17 +33,23 @@ function SettingsIcon() {
 
 interface HeaderViewProps {
   locale: Locale
+  onGoHome?: () => void
   onToggleLocale: () => void
   onOpenSettings: () => void
 }
 
-export function HeaderView({ locale, onToggleLocale, onOpenSettings }: HeaderViewProps) {
+export function HeaderView({ locale, onGoHome, onToggleLocale, onOpenSettings }: HeaderViewProps) {
   return (
     <header className="sticky top-0 z-10 flex min-h-16 items-center justify-between gap-stack border-b border-border bg-canvas px-section md:min-h-[5.375rem] md:px-shell">
-      <div className="flex min-w-0 items-center gap-control-gap">
+      <button
+        type="button"
+        aria-label={t(locale, 'header.home')}
+        onClick={onGoHome}
+        className="inline-flex min-h-11 min-w-0 cursor-pointer items-center gap-control-gap rounded-control px-1 text-left focus-visible:outline-2 focus-visible:outline-offset-2"
+      >
         <Logo />
         <span className="truncate text-app-title font-semibold text-text-strong">{t(locale, 'app.name')}</span>
-      </div>
+      </button>
       <div className="flex shrink-0 items-center gap-compact">
         <button
           type="button"
@@ -68,8 +73,9 @@ export function HeaderView({ locale, onToggleLocale, onOpenSettings }: HeaderVie
 
 export function Header() {
   const locale = useShellStore((state) => state.locale)
+  const closeSettings = useShellStore((state) => state.closeSettings)
   const toggleLocale = useShellStore((state) => state.toggleLocale)
   const openSettings = useShellStore((state) => state.openSettings)
 
-  return <HeaderView locale={locale} onToggleLocale={toggleLocale} onOpenSettings={openSettings} />
+  return <HeaderView locale={locale} onGoHome={closeSettings} onToggleLocale={toggleLocale} onOpenSettings={openSettings} />
 }

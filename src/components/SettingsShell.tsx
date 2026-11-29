@@ -18,6 +18,66 @@ async function pickDesktopFolder(): Promise<string | null> {
   return open({ directory: true, multiple: false })
 }
 
+async function pickAndroidFolder(): Promise<string | null> {
+  const bridge = window.__zownloadAndroid
+  if (!bridge || typeof bridge.pickDownloadFolder !== 'function') {
+    throw new Error('Android folder picker unavailable')
+  }
+  return new Promise<string | null>((resolve, reject) => {
+    const onPicked = (event: Event) => {
+      window.removeEventListener('zownload:folder-picked', onPicked)
+      const detail = (event as CustomEvent<{ uri?: string | null; error?: string | null }>).detail
+      if (detail?.error) {
+        reject(new Error(detail.error))
+        return
+      }
+      resolve(detail?.uri ?? null)
+    }
+    window.addEventListener('zownload:folder-picked', onPicked)
+    try {
+      bridge.pickDownloadFolder!()
+    } catch (error) {
+      window.removeEventListener('zownload:folder-picked', onPicked)
+      reject(error)
+    }
+  })
+}
+
+export function formatDownloadDir(downloadDir: string, locale: Locale): string {
+  if (!downloadDir.startsWith('content://')) {
+    return downloadDir
+  }
+  const treeMatch = /\/tree\/([^/?#]+)/.exec(downloadDir)
+  if (!treeMatch) {
+    return downloadDir
+  }
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(treeMatch[1])
+  } catch {
+    decoded = treeMatch[1]
+  }
+  if (decoded.startsWith('primary:')) {
+    const relative = decoded.slice('primary:'.length).replace(/^\/+/, '')
+    return relative.length > 0 ? relative : t(locale, 'settings.internalStorage')
+  }
+  if (decoded.startsWith('raw:')) {
+    const rawPath = decoded.slice('raw:'.length)
+    return rawPath.replace(/^\/storage\/emulated\/0\/?/, '') || t(locale, 'settings.internalStorage')
+  }
+  if (decoded.startsWith('home:')) {
+    const rest = decoded.slice('home:'.length).replace(/^\/+/, '')
+    return rest.length > 0 ? `Documents/${rest}` : 'Documents'
+  }
+  const colon = decoded.indexOf(':')
+  if (colon > 0) {
+    const volume = decoded.slice(0, colon)
+    const rest = decoded.slice(colon + 1).replace(/^\/+/, '')
+    return rest.length > 0 ? `${volume}/${rest}` : volume
+  }
+  return decoded || downloadDir
+}
+
 interface SettingsShellProps {
   locale: Locale
   onBack: () => void
@@ -32,7 +92,7 @@ const actionClass = 'rounded-control border border-border px-stack text-accent-t
 
 export function SettingsShell({ locale, onBack, onChangeLanguage, flowStore,
   isAndroid = /Android/i.test(typeof navigator === 'undefined' ? '' : navigator.userAgent),
-  pickFolder = pickDesktopFolder }: SettingsShellProps) {
+  pickFolder = isAndroid ? pickAndroidFolder : pickDesktopFolder }: SettingsShellProps) {
   const backButton = useRef<HTMLButtonElement>(null)
   const settings = useStore(flowStore, (state) => state.settings)
   const engineInfo = useStore(flowStore, (state) => state.engineInfo)
@@ -48,7 +108,7 @@ export function SettingsShell({ locale, onBack, onChangeLanguage, flowStore,
   useEffect(() => { backButton.current?.focus() }, [])
 
   async function selectFolder() {
-    if (picking || isAndroid || !settings) return
+    if (picking || !settings) return
     setPickerError(false)
     setPicking(true)
     try {
@@ -88,9 +148,11 @@ export function SettingsShell({ locale, onBack, onChangeLanguage, flowStore,
               className="h-5 w-5 shrink-0 accent-primary" />
             <span>{t(locale, 'settings.zipPlaylists')}</span>
           </label>
-          {!isAndroid && <section aria-labelledby="settings-folder-heading" className="space-y-compact">
+          <section aria-labelledby="settings-folder-heading" className="space-y-compact">
             <h3 id="settings-folder-heading" className="font-medium text-text-strong">{t(locale, 'settings.downloadFolder')}</h3>
-            <p className="break-all text-small" aria-live="polite">{settings?.downloadDir ?? t(locale, 'settings.systemDownloads')}</p>
+            <p className="break-all text-small" aria-live="polite">
+              {settings?.downloadDir ? formatDownloadDir(settings.downloadDir, locale) : t(locale, 'settings.systemDownloads')}
+            </p>
             <div className="flex flex-wrap gap-compact">
               <Button label={picking ? t(locale, 'settings.choosingFolder') : t(locale, 'settings.chooseFolder')}
                 disabled={!settings || picking} onClick={() => { void selectFolder() }} className={actionClass} />
@@ -98,7 +160,7 @@ export function SettingsShell({ locale, onBack, onChangeLanguage, flowStore,
                 disabled={picking} onClick={() => { void flowStore.getState().saveSettings({ downloadDir: null }) }} className={actionClass} />}
             </div>
             {pickerError && <p role="alert" className="text-small text-danger">{t(locale, 'settings.folderError')}</p>}
-          </section>}
+          </section>
           <section aria-labelledby="settings-engine-heading" className="space-y-compact border-t border-border pt-section">
             <h3 id="settings-engine-heading" className="font-medium text-text-strong">{t(locale, 'settings.engineTitle')}</h3>
             <p className="text-small">{t(locale, 'settings.engineDescription')}</p>
