@@ -3,7 +3,7 @@
 
 use super::{Database, Error, Result};
 use crate::contract::{DownloadRequest, Format, HistoryEntry, Quality};
-use rusqlite::{params, Transaction};
+use rusqlite::{params, OptionalExtension, Transaction};
 
 pub(super) fn record_in_transaction(
     transaction: &Transaction<'_>,
@@ -95,6 +95,24 @@ impl Database {
         transaction.commit()?;
         Ok(deleted)
     }
+
+    pub fn find_history_title(&self, request: &DownloadRequest) -> Result<Option<String>> {
+        let format = match request.format {
+            Format::Mp3 => "mp3",
+            Format::Mp4 => "mp4",
+        };
+        let quality = serde_json::to_string(&request.quality)?;
+        let is_playlist = i64::from(request.is_playlist);
+        let title: Option<Option<String>> = self
+            .connection
+            .query_row(
+                "SELECT title FROM history WHERE url = ?1 AND format = ?2 AND is_playlist = ?3 AND quality = ?4 ORDER BY id DESC LIMIT 1",
+                params![request.url, format, is_playlist, quality],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(title.flatten().filter(|value| !value.trim().is_empty()))
+    }
 }
 
 #[cfg(test)]
@@ -179,6 +197,22 @@ mod tests {
         assert_eq!(db.get_history().unwrap()[0].id, second);
         assert_eq!(db.clear_history().unwrap(), 1);
         assert!(db.get_history().unwrap().is_empty());
+        drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn find_history_title_matches_exact_request_only() {
+        let path = test_path();
+        let mut db = Database::open_at(&path).unwrap();
+        let req = request("https://example.com/song", Quality::Video { height: 720 });
+        db.record_history(&req, Some("Artist - Song")).unwrap();
+        assert_eq!(
+            db.find_history_title(&req).unwrap().as_deref(),
+            Some("Artist - Song")
+        );
+        let different = request("https://example.com/song", Quality::Video { height: 1080 });
+        assert_eq!(db.find_history_title(&different).unwrap(), None);
         drop(db);
         std::fs::remove_file(path).unwrap();
     }

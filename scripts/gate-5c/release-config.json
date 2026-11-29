@@ -1,0 +1,14 @@
+{
+  "spdx": "GPL-3.0-or-later",
+  "owner": "zahidzta",
+  "abi": "arm64-v8a",
+  "canonicalAssetPattern": "Zownload_<version>_arm64-v8a.apk",
+  "minSdk": 24,
+  "targetSdk": 36,
+  "signing": {
+    "algorithm": "RSA-4096 / PKCS12",
+    "alias": "zownload-release",
+    "certSha256": "b2260319c0cad655bc1e13646005569966ba28ef307c685182fecdd85ab1d86b",
+    "certSha256Colon": "B2:26:03:19:C0:CA:D6:55:BC:1E:13:64:60:05:56:99:66:BA:28:EF:30:7C:68:51:82:FE:CD:D8:5A:B1:D8:6B"
+  }
+}

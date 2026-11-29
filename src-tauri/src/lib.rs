@@ -13,7 +13,7 @@ pub mod android_spike;
 #[path = "engine/android_zip.rs"]
 #[allow(dead_code)]
 pub(crate) mod android_zip;
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
 pub mod app_update;
 mod commands;
 pub mod contract;
@@ -27,6 +27,113 @@ pub(crate) mod playlist;
 
 use tauri::Manager;
 
+pub(crate) fn strip_media_extension(title: &str) -> &str {
+    let trimmed = title.trim();
+    if trimmed.len() >= 4 {
+        let split = trimmed.len() - 4;
+        if trimmed.is_char_boundary(split) {
+            let suffix = &trimmed[split..];
+            if suffix.eq_ignore_ascii_case(".mp3") || suffix.eq_ignore_ascii_case(".mp4") {
+                return trimmed[..split].trim_end();
+            }
+        }
+    }
+    trimmed
+}
+
+fn clean_author_name(author: &str) -> Option<&str> {
+    let mut trimmed = author.trim();
+    if trimmed.len() >= 8 {
+        let split = trimmed.len() - 8;
+        if trimmed.is_char_boundary(split) && trimmed[split..].eq_ignore_ascii_case(" - topic") {
+            trimmed = trimmed[..split].trim_end();
+        }
+    }
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("unknown") {
+        None
+    } else {
+        Some(trimmed)
+    }
+}
+
+pub(crate) fn format_display_title(author: Option<&str>, title: &str) -> String {
+    let clean_title = strip_media_extension(title);
+    if clean_title.is_empty() {
+        return String::new();
+    }
+    let Some(clean_artist) = author.and_then(clean_author_name) else {
+        return clean_title.to_owned();
+    };
+    let title_lower = clean_title.to_lowercase();
+    let artist_lower = clean_artist.to_lowercase();
+    if title_lower == artist_lower {
+        return clean_title.to_owned();
+    }
+    if let Some(rest) = title_lower.strip_prefix(&artist_lower) {
+        let rest_trimmed = rest.trim_start();
+        if rest_trimmed.starts_with('-')
+            || rest_trimmed.starts_with('\u{2013}')
+            || rest_trimmed.starts_with('\u{2014}')
+            || rest_trimmed.starts_with(':')
+        {
+            return clean_title.to_owned();
+        }
+    }
+    format!("{clean_artist} - {clean_title}")
+}
+
+#[derive(Default)]
+pub(crate) struct AnalysisCache {
+    entries: std::sync::Mutex<std::collections::VecDeque<(String, String, Option<String>)>>,
+}
+
+impl AnalysisCache {
+    pub(crate) fn remember(&self, result: &contract::AnalyzeResult) {
+        let (url, author, title, thumbnail) = match result {
+            contract::AnalyzeResult::Single {
+                url,
+                title,
+                author,
+                thumbnail,
+                ..
+            } => (url, author.as_str(), title.as_str(), thumbnail.clone()),
+            contract::AnalyzeResult::Playlist {
+                url,
+                title,
+                author,
+                thumbnail,
+                ..
+            } => (url, author.as_str(), title.as_str(), thumbnail.clone()),
+        };
+        let display_title = format_display_title(Some(author), title);
+        if display_title.is_empty() && thumbnail.is_none() {
+            return;
+        }
+        let Ok(mut entries) = self.entries.lock() else {
+            return;
+        };
+        entries.retain(|(existing_url, _, _)| existing_url != url);
+        if entries.len() >= 64 {
+            entries.pop_front();
+        }
+        entries.push_back((url.clone(), display_title, thumbnail));
+    }
+
+    pub(crate) fn lookup(&self, url: &str) -> Option<(Option<String>, Option<String>)> {
+        let entries = self.entries.lock().ok()?;
+        entries
+            .iter()
+            .rev()
+            .find(|(existing_url, _, _)| existing_url == url)
+            .map(|(_, title, thumbnail)| {
+                (
+                    (!title.is_empty()).then_some(title.clone()),
+                    thumbnail.clone(),
+                )
+            })
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
@@ -34,6 +141,7 @@ pub fn run() {
     let builder = builder.plugin(engine::init());
     let builder = builder
         .setup(|app| {
+            app.manage(AnalysisCache::default());
             // Production persistence is shared by desktop and Android. The old
             // 0C spike database remains separate until its bridge is retired.
             let path = app.path().app_local_data_dir()?.join("zownload.sqlite3");

@@ -158,6 +158,15 @@ impl QueueCoordinator {
     }
 
     pub fn enqueue(self: &Arc<Self>, request: DownloadRequest) -> Result<String, AppError> {
+        self.enqueue_with_metadata(request, None, None)
+    }
+
+    pub fn enqueue_with_metadata(
+        self: &Arc<Self>,
+        request: DownloadRequest,
+        title: Option<String>,
+        thumbnail: Option<String>,
+    ) -> Result<String, AppError> {
         let control = self
             .control
             .lock()
@@ -186,8 +195,10 @@ impl QueueCoordinator {
         let item = QueueItem {
             id: id.clone(),
             request,
-            title: None,
-            thumbnail: None,
+            title: title
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty()),
+            thumbnail,
             status: ItemStatus::Queued,
             progress,
             error: None,
@@ -1093,7 +1104,7 @@ impl QueueCoordinator {
         } else {
             match outcome {
                 Ok(completed) => {
-                    item.title = Some(completed.title);
+                    item.title = Some(completed.display_title);
                     item.status = ItemStatus::Done;
                     item.progress = Progress::Single { percent: 100.0 };
                     if self.save(&item).is_ok() {

@@ -76,6 +76,7 @@ Each task uses its own `task-<id>` branch, work commit, separate `docs/STATE.md`
 - Read: `PROJECT.md:289-308,341-358,618-629,630-645,673-684,787-793`; `docs/gates/evidence/5a/5a-06-package-provenance.md`; consult current Android Gradle signing, R8/ProGuard, and Tauri Android build documentation through Context7 before code changes.
 - Dependencies: `5C-01` plan and owner decisions accepted; owner-provisioned release keystore and backup verification. Independent of `5C-03`.
 - Acceptance: V1 passes; `apksigner verify` matches the owner's public signing certificate SHA-256 fingerprint; APK contains only `arm64-v8a` native libraries and verified 5A-06 payloads; zero `.aab` or secrets are stored or logged; release APK size is recorded.
+- Result: Completed on 2026-11-28 (`V1` passed; `43,446,239` bytes after `5C-03`/`5C-04` update); see [5C-02 evidence](evidence/5c/5c-02-release-apk.md).
 - Exact verification command: `powershell -NoProfile -File scripts/gate-5c/verify.ps1 -Case release-apk`.
 
 ### 5C-03 — Android stable GitHub release check and APK link handoff (FR-76)
@@ -85,6 +86,7 @@ Each task uses its own `task-<id>` branch, work commit, separate `docs/STATE.md`
 - Read: `PROJECT.md:180-195,228-233,289-308,555-597,618-645,673-684`; consult current Tauri mobile-plugin and Android `Intent.ACTION_VIEW` documentation through Context7 before code changes.
 - Dependencies: `5C-01` plan and canonical asset name decision accepted; no contract or dependency changes. Independent of `5C-02`.
 - Acceptance: V2 passes; 24-hour throttle, stable semver check, asset validation, browser handoff, and en/es **Download new APK** UI copy pass without desktop regression.
+- Result: Completed on 2026-11-28 (`V2` passed, with Android HTTPS via Kotlin `HttpsURLConnection` verified in `5C-04`); see [5C-03 evidence](evidence/5c/5c-03-app-update.md).
 - Exact verification command: `powershell -NoProfile -File scripts/gate-5c/verify.ps1 -Case app-update`.
 
 ### 5C-04 — Physical-device clean install, release-build smoke, and same-key upgrade
@@ -94,6 +96,7 @@ Each task uses its own `task-<id>` branch, work commit, separate `docs/STATE.md`
 - Read: `PROJECT.md:289-308,630-645,673-684,787-793`; `5C-02` and `5C-03` evidence.
 - Dependencies: `5C-02` and `5C-03`; any owner-provided physical `arm64-v8a` Android 10+ (API 29+) device (for example `OnePlus BE2011` API 29 or `CUBOT P90` API 35) and approved upgrade version pair.
 - Acceptance: V3 passes; clean install, MediaStore single download, FR-76 browser handoff, same-key upgrade preserving persisted data, and post-upgrade download pass with device/hash/size evidence recorded.
+- Result: Completed on 2026-11-28 (`V3` passed on physical `OnePlus BE2011` API 29, `0.0.3` -> `0.0.4`); see [5C-04 evidence](evidence/5c/5c-04-device-upgrade.md).
 - Exact verification command: `powershell -NoProfile -File scripts/gate-5c/verify.ps1 -Case device-upgrade`.
 
 ### 5C-05 — Android release workflow, allowlist guard, and provenance verification
@@ -103,6 +106,7 @@ Each task uses its own `task-<id>` branch, work commit, separate `docs/STATE.md`
 - Read: `PROJECT.md:289-308,618-629,630-645,673-684,787-793`; `.github/workflows/macos-release.yml`; `5C-02` and `5C-03` evidence; consult current GitHub Actions and Tauri Android CI documentation through Context7 before workflow changes.
 - Dependencies: `5C-02` and `5C-03`. Because the 5A-06 distribution blocker stays open during Gate 5C, this task runs local-only validation with no APK uploads to CI artifacts or draft releases.
 - Acceptance: V4 passes; allowlist accepts only `Zownload_<version>_arm64-v8a.apk`, rejects `.aab`/extra ABIs/wrong cert/mismatched payload hashes, preserves desktop assets/`latest.json`, and keeps signing secrets out of logs and repo.
+- Result: Completed on 2026-11-28 (`V4` passed); see [5C-05 evidence](evidence/5c/5c-05-release-workflow.md).
 - Exact verification command: `powershell -NoProfile -File scripts/gate-5c/verify.ps1 -Case release-workflow`.
 
 ### 5C-06 — Android install documentation, compliance summary, and Gate 5C checkpoint
@@ -112,6 +116,7 @@ Each task uses its own `task-<id>` branch, work commit, separate `docs/STATE.md`
 - Read: `PROJECT.md:289-308,618-629,646-693,734-745,787-793`; `5C-02` through `5C-05` evidence.
 - Dependencies: `5C-02` through `5C-05`.
 - Acceptance: V5 passes; `README.md` covers `arm64-v8a` sideload, unknown-apps/Play Protect steps, and same-key update behavior; checkpoint maps AC-20, AC-22, AC-23, and AC-36 Android status and any open release items. Stop for explicit owner acceptance before Phase 6.
+- Result: Completed on 2026-11-28 (`V5` passed; ready for owner review); see [Gate 5C checkpoint](evidence/5c/checkpoint.md) and [task evidence](evidence/5c/tasks.md).
 - Exact verification command: `powershell -NoProfile -File scripts/gate-5c/verify.ps1 -Case checkpoint`.
 
 ## Delivery

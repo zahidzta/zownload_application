@@ -12,12 +12,10 @@ use crate::{
     },
     android_queue::{AndroidEngineBackend, AndroidEventSink, AndroidQueueCore},
     android_zip::PendingArchiveStore,
-    contract::{
-        AppError, DownloadRequest, EngineUpdateInfo, ErrorCode, Format, QueueItem, Settings,
-    },
+    contract::{AppError, DownloadRequest, EngineUpdateInfo, ErrorCode, Format, QueueItem},
     persistence::Database,
 };
-use serde::{de::DeserializeOwned, Serialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
     fs::File,
     os::fd::FromRawFd,
@@ -49,6 +47,7 @@ struct AnalyzeArgs<'a> {
 struct DownloadArgs<'a> {
     operation_id: &'a str,
     request: &'a DownloadRequest,
+    album: Option<&'a str>,
     on_progress: Channel<EngineProgress>,
 }
 
@@ -70,12 +69,16 @@ struct PublishOutputArgs<'a> {
     path: &'a str,
     display_name: String,
     format: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    download_dir: Option<&'a str>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CreatePendingZipArgs<'a> {
     display_name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    download_dir: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -88,6 +91,7 @@ struct UriArgs<'a> {
 #[serde(rename_all = "camelCase")]
 struct PublishPendingZipArgs<'a> {
     uri: &'a str,
+    display_name: &'a str,
     expected_bytes: u64,
 }
 
@@ -95,6 +99,21 @@ struct PublishPendingZipArgs<'a> {
 #[serde(rename_all = "camelCase")]
 struct RegisterLifecycleArgs {
     on_signal: Channel<LifecycleSignal>,
+}
+
+#[derive(Serialize)]
+struct OpenExternalUrlArgs<'a> {
+    url: &'a str,
+}
+
+#[derive(Serialize)]
+struct FetchReleaseArgs<'a> {
+    url: &'a str,
+}
+
+#[derive(Deserialize)]
+struct FetchReleaseReply {
+    body: String,
 }
 
 impl<R: Runtime> AndroidEngine<R> {
@@ -125,6 +144,17 @@ impl<R: Runtime> AndroidEngine<R> {
         )?;
         Ok(())
     }
+
+    pub(crate) fn open_external_url(&self, url: &str) -> Result<(), AppError> {
+        let _: serde_json::Value = self.call("openExternalUrl", OpenExternalUrlArgs { url })?;
+        Ok(())
+    }
+
+    pub(crate) fn fetch_latest_app_release(&self, url: &str) -> Result<String, AppError> {
+        let reply: FetchReleaseReply =
+            self.call("fetchLatestAppRelease", FetchReleaseArgs { url })?;
+        Ok(reply.body)
+    }
 }
 
 impl<R: Runtime> Engine<R> for AndroidEngine<R> {
@@ -142,8 +172,18 @@ impl<R: Runtime> Engine<R> for AndroidEngine<R> {
 }
 
 impl<R: Runtime> PendingArchiveStore for AndroidEngine<R> {
-    fn create_pending(&self, display_name: &str) -> Result<PendingZipHandle, AppError> {
-        self.call("createPendingZip", CreatePendingZipArgs { display_name })
+    fn create_pending(
+        &self,
+        display_name: &str,
+        download_dir: Option<&str>,
+    ) -> Result<PendingZipHandle, AppError> {
+        self.call(
+            "createPendingZip",
+            CreatePendingZipArgs {
+                display_name,
+                download_dir,
+            },
+        )
     }
 
     fn open_rw(&self, handle: &PendingZipHandle) -> Result<File, AppError> {
@@ -167,6 +207,7 @@ impl<R: Runtime> PendingArchiveStore for AndroidEngine<R> {
             "publishPendingZip",
             PublishPendingZipArgs {
                 uri: &handle.uri,
+                display_name: &handle.display_name,
                 expected_bytes,
             },
         )
@@ -188,6 +229,7 @@ impl<R: Runtime> AndroidEngineBackend for AndroidEngine<R> {
         &self,
         request: &DownloadRequest,
         operation_id: &str,
+        album: Option<&str>,
         on_progress: Arc<dyn Fn(EngineProgress) + Send + Sync>,
     ) -> Result<DownloadResult, AppError> {
         let on_progress = Channel::new(move |body| {
@@ -201,6 +243,7 @@ impl<R: Runtime> AndroidEngineBackend for AndroidEngine<R> {
             DownloadArgs {
                 operation_id,
                 request,
+                album,
                 on_progress,
             },
         )
@@ -210,6 +253,7 @@ impl<R: Runtime> AndroidEngineBackend for AndroidEngine<R> {
         &self,
         result: &DownloadResult,
         request: &DownloadRequest,
+        download_dir: Option<&str>,
     ) -> Result<(), AppError> {
         let path = result.path.to_str().ok_or_else(|| {
             AppError::new(
@@ -225,6 +269,7 @@ impl<R: Runtime> AndroidEngineBackend for AndroidEngine<R> {
             path,
             display_name: crate::android_contract::safe_output_name(&result.title, request.format),
             format,
+            download_dir,
         };
         let _: serde_json::Value = self.call("publishOutput", args)?;
         Ok(())
@@ -338,6 +383,15 @@ pub(crate) struct AndroidQueueCoordinator<R: Runtime> {
 impl<R: Runtime> AndroidQueueCoordinator<R> {
     pub fn enqueue(&self, request: DownloadRequest) -> Result<String, AppError> {
         self.core.enqueue(request)
+    }
+
+    pub fn enqueue_with_metadata(
+        &self,
+        request: DownloadRequest,
+        title: Option<String>,
+        thumbnail: Option<String>,
+    ) -> Result<String, AppError> {
+        self.core.enqueue_with_metadata(request, title, thumbnail)
     }
 
     pub fn pause(&self, id: &str) -> Result<(), AppError> {

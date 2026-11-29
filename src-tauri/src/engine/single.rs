@@ -49,6 +49,7 @@ pub enum Observation {
 pub struct Completed {
     pub path: PathBuf,
     pub title: String,
+    pub display_title: String,
     pub selected_height: Option<u32>,
 }
 
@@ -401,6 +402,7 @@ impl Lines {
 }
 
 fn safe_title(title: &str) -> String {
+    let title = crate::strip_media_extension(title);
     let mut clean = title
         .chars()
         .map(|ch| {
@@ -746,9 +748,11 @@ fn reusable_staged_media(
     let path = work_dir.join(format!("ready.{extension}"));
     match fs::symlink_metadata(&path) {
         Ok(metadata) if metadata.file_type().is_file() && metadata.len() == saved.bytes => {
+            let display_title = crate::format_display_title(None, &saved.title);
             Ok(Some(Completed {
                 path,
                 title: saved.title,
+                display_title,
                 selected_height: None,
             }))
         }
@@ -988,7 +992,8 @@ fn run_media_classified(
             *broken = true;
         }
         let mut source = source_from_json(&metadata.stdout)?;
-        observe(Observation::Title(source.title.clone()));
+        let display_title = crate::format_display_title(Some(&source.artist), &source.title);
+        observe(Observation::Title(display_title.clone()));
         let height = match request.quality {
             Quality::Video { height } => Some(chosen_height(height, &source.heights)?),
             _ => None,
@@ -1097,7 +1102,8 @@ fn run_media_classified(
         };
         let completed = Completed {
             path,
-            title: source.title,
+            title: crate::strip_media_extension(&source.title).to_owned(),
+            display_title,
             selected_height: height,
         };
         if zip_mode {
@@ -1500,6 +1506,7 @@ mod tests {
         let completed = Completed {
             path: ready.clone(),
             title: "Entry title".into(),
+            display_title: "Entry title".into(),
             selected_height: None,
         };
         mark_staged_media(&root, &request, &completed).unwrap();

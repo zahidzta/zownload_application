@@ -36,6 +36,20 @@ impl DownloadPaths {
         })
     }
 
+    pub fn for_android_tree(queue_id: &str, work_dir: PathBuf, tree_uri: &str) -> Result<Self> {
+        uuid::Uuid::parse_str(queue_id).map_err(|_| Error::InvalidInput("queue id"))?;
+        let trimmed = tree_uri.trim();
+        if trimmed.is_empty() || !trimmed.starts_with("content://") {
+            return Err(Error::InvalidInput("android tree uri"));
+        }
+        Ok(Self {
+            queue_id: queue_id.into(),
+            output_dir: PathBuf::from(trimmed),
+            work_dir,
+            reserved_path: None,
+        })
+    }
+
     pub fn clear_reserved(&mut self) -> std::io::Result<()> {
         if let Some(path) = &self.reserved_path {
             if path.parent() != Some(self.output_dir.as_path()) {
@@ -175,6 +189,44 @@ mod tests {
         assert!(db.get_download_paths(&id).unwrap().is_none());
         drop(db);
         std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_file(db_path).unwrap();
+    }
+
+    #[test]
+    fn captures_android_tree_uri_and_rejects_non_content_uri() {
+        let db_path = test_path();
+        let id = uuid::Uuid::new_v4().to_string();
+        let root = std::env::temp_dir().join(format!("zownload-android-tree-{id}"));
+        let err =
+            DownloadPaths::for_android_tree(&id, root.clone(), "/sdcard/Download").unwrap_err();
+        assert!(matches!(err, Error::InvalidInput("android tree uri")));
+
+        let tree_uri =
+            "content://com.android.externalstorage.documents/tree/primary%3AMusic%2FZownload";
+        let paths = DownloadPaths::for_android_tree(&id, root, tree_uri).unwrap();
+        let mut db = Database::open_at(&db_path).unwrap();
+        db.insert_queue_item_with_options(
+            &QueueItem {
+                id: id.clone(),
+                request: DownloadRequest {
+                    url: "https://example.com/a".into(),
+                    format: Format::Mp3,
+                    quality: Quality::Audio { bitrate: 128 },
+                    is_playlist: false,
+                },
+                title: None,
+                thumbnail: None,
+                status: ItemStatus::Queued,
+                progress: Progress::Single { percent: 0.0 },
+                error: None,
+            },
+            Some(&paths),
+            None,
+        )
+        .unwrap();
+        let loaded = db.get_download_paths(&id).unwrap().unwrap();
+        assert_eq!(loaded.output_dir, PathBuf::from(tree_uri));
+        drop(db);
         std::fs::remove_file(db_path).unwrap();
     }
 }

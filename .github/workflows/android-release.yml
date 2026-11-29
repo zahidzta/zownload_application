@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 zahidzta
+
+name: Android release guard
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/android-release.yml"
+      - "scripts/gate-5c/**"
+      - "src-tauri/**"
+      - "package.json"
+      - "package-lock.json"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional target release tag (blocked while 5A-06 blocker stays open)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gate-5c-android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-helper-test:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.actor == 'zahidzta')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify Android allowlist, ABI, certificate, and payload provenance rules
+        run: |
+          python3 scripts/gate-5c/test-release-android.py
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          cfg = json.loads(Path("scripts/gate-5c/release-config.json").read_text(encoding="utf-8"))
+          assert cfg["abi"] == "arm64-v8a"
+          assert cfg["canonicalAssetPattern"] == "Zownload_<version>_arm64-v8a.apk"
+          assert len(cfg["signing"]["certSha256"]) == 64
+          print("Verified release-config.json public certificate fingerprint and ABI policy.")
+          PY
+
+  android-release-blocker-guard:
+    if: github.event_name == 'workflow_dispatch' && github.actor == 'zahidzta'
+    needs: release-helper-test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Enforce 5A-06 Android distribution blocker (no CI APK uploads or draft writes)
+        run: |
+          echo "::notice::Gate 5C keeps the 5A-06 distribution blocker open; APKs stay local until owner closure."
+          echo "Expected local/future signing inputs: ZOWNLOAD_ANDROID_KEYSTORE_PATH, ZOWNLOAD_ANDROID_KEYSTORE_PASSWORD, ZOWNLOAD_ANDROID_KEY_ALIAS, ZOWNLOAD_ANDROID_KEY_PASSWORD"
+          if [[ -n "${{ inputs.release_tag }}" ]]; then
+            echo "::error::Android release uploads remain blocked while the 5A-06 distribution blocker is open."
+            exit 1
+          fi

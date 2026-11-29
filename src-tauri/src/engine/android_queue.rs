@@ -14,7 +14,7 @@ use crate::{
         AnalyzeResult, AppError, DownloadRequest, EngineUpdateInfo, ErrorCode, Format, ItemStatus,
         Language, Progress, QueueItem,
     },
-    persistence::{notifications::TerminalOutcome, Database},
+    persistence::{notifications::TerminalOutcome, paths::DownloadPaths, Database},
     playlist::{PlaylistEntry as SnapshotEntry, PlaylistSnapshot, MAX_PLAYLIST_ENTRIES},
 };
 use std::{
@@ -33,12 +33,14 @@ pub(crate) trait AndroidEngineBackend: PendingArchiveStore + Send + Sync {
         &self,
         request: &DownloadRequest,
         operation_id: &str,
+        album: Option<&str>,
         on_progress: Arc<dyn Fn(EngineProgress) + Send + Sync>,
     ) -> Result<crate::android_contract::DownloadResult, AppError>;
     fn publish_output(
         &self,
         result: &crate::android_contract::DownloadResult,
         request: &DownloadRequest,
+        download_dir: Option<&str>,
     ) -> Result<(), AppError>;
     fn cleanup_operation(&self, operation_id: &str) -> Result<(), AppError>;
     fn cleanup_queue_cache(&self, queue_id: &str) -> Result<(), AppError>;
@@ -263,6 +265,15 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
     }
 
     pub fn enqueue(self: &Arc<Self>, request: DownloadRequest) -> Result<String, AppError> {
+        self.enqueue_with_metadata(request, None, None)
+    }
+
+    pub fn enqueue_with_metadata(
+        self: &Arc<Self>,
+        request: DownloadRequest,
+        title: Option<String>,
+        thumbnail: Option<String>,
+    ) -> Result<String, AppError> {
         let id = uuid::Uuid::new_v4().to_string();
         let progress = if request.is_playlist {
             Progress::Playlist {
@@ -278,8 +289,10 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
         let item = QueueItem {
             id: id.clone(),
             request,
-            title: None,
-            thumbnail: None,
+            title: title
+                .map(|value| value.trim().to_owned())
+                .filter(|value| !value.is_empty()),
+            thumbnail,
             status: ItemStatus::Queued,
             progress,
             error: None,
@@ -289,9 +302,19 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
             let settings = db
                 .get_settings()
                 .map_err(|error| failure(error.to_string()))?;
+            let paths = settings
+                .download_dir
+                .as_deref()
+                .map(str::trim)
+                .filter(|dir| !dir.is_empty())
+                .map(|dir| {
+                    DownloadPaths::for_android_tree(&item.id, self.zip_work_dir(&item.id), dir)
+                })
+                .transpose()
+                .map_err(|error| failure(error.to_string()))?;
             db.insert_queue_item_with_options(
                 &item,
-                None,
+                paths.as_ref(),
                 item.request.is_playlist.then_some(settings.zip_playlists),
             )
             .map_err(|error| failure(error.to_string()))?;
@@ -454,19 +477,33 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
             Ok(item) => item,
             Err(_) => return,
         };
+        let incoming_title = title
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
         if status == "postProcessing" {
+            let mut changed = false;
+            if !playlist {
+                if let Some(new_title) = incoming_title {
+                    if item.title.as_deref() != Some(new_title.as_str()) {
+                        item.title = Some(new_title);
+                        changed = true;
+                    }
+                }
+            }
             if item.status == ItemStatus::Downloading {
                 item.status = ItemStatus::PostProcessing;
                 self.set_phase(id, ItemStatus::PostProcessing);
-                if self.save(&item).is_ok() {
-                    self.update_foreground_notification(&item);
-                }
+                changed = true;
+            }
+            if changed && self.save(&item).is_ok() {
+                self.update_foreground_notification(&item);
             }
             return;
         }
         if !percent.is_finite() || item.status != ItemStatus::Downloading {
             return;
         }
+        let mut title_changed = false;
         if playlist {
             if let Progress::Playlist {
                 current_percent,
@@ -474,29 +511,51 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
                 ..
             } = &mut item.progress
             {
-                if percent < *current_percent {
+                if let Some(new_title) = incoming_title {
+                    if current_title.as_deref() != Some(new_title.as_str()) {
+                        *current_title = Some(new_title);
+                        title_changed = true;
+                    }
+                }
+                if percent < *current_percent && !title_changed {
                     return;
                 }
-                *current_percent = percent.clamp(0.0, 100.0);
-                if title.is_some() {
-                    *current_title = title;
+                if percent >= *current_percent {
+                    *current_percent = percent.clamp(0.0, 100.0);
                 }
             }
-        } else if let Progress::Single { percent: previous } = &mut item.progress {
-            if percent < *previous {
-                return;
+        } else {
+            if let Some(new_title) = incoming_title {
+                if item.title.as_deref() != Some(new_title.as_str()) {
+                    item.title = Some(new_title);
+                    title_changed = true;
+                }
             }
-            *previous = percent.clamp(0.0, 100.0);
+            if let Progress::Single { percent: previous } = &mut item.progress {
+                if percent < *previous && !title_changed {
+                    return;
+                }
+                if percent >= *previous {
+                    *previous = percent.clamp(0.0, 100.0);
+                }
+            }
         }
         if self.save(&item).is_ok() {
             self.update_foreground_notification(&item);
         }
     }
 
+    fn item_download_dir(&self, id: &str) -> Option<String> {
+        let paths = self.db().ok()?.get_download_paths(id).ok().flatten()?;
+        let dir = paths.output_dir.to_string_lossy().into_owned();
+        (!dir.trim().is_empty()).then_some(dir)
+    }
+
     fn publish_result(
         &self,
         request: &DownloadRequest,
         result: &crate::android_contract::DownloadResult,
+        download_dir: Option<&str>,
     ) -> Result<(), AppError> {
         if !result.path.is_file() {
             return Err(AppError::new(
@@ -518,7 +577,7 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
                 Some("Android engine output is empty or its size does not match the result".into()),
             ));
         }
-        let published = self.engine.publish_output(result, request);
+        let published = self.engine.publish_output(result, request, download_dir);
         if let Err(error) = published {
             let _ = std::fs::remove_file(&result.path);
             return Err(error);
@@ -535,6 +594,7 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
         index: usize,
         total: usize,
         request: &DownloadRequest,
+        album: Option<&str>,
         playlist: bool,
     ) -> Result<crate::android_contract::DownloadResult, AppError> {
         let operation_id = if playlist {
@@ -572,7 +632,8 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
                 playlist,
             );
         });
-        self.engine.download_entry(request, &operation_id, callback)
+        self.engine
+            .download_entry(request, &operation_id, album, callback)
     }
 
     fn run(self: Arc<Self>, mut item: QueueItem, cancel: Arc<AtomicBool>) {
@@ -619,8 +680,16 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
         } else {
             match result {
                 Ok((done, failed)) if done > 0 => {
+                    let preserved_title = item.title.clone();
+                    let preserved_thumbnail = item.thumbnail.clone();
                     if let Ok(current) = self.get_item(&item.id) {
                         item = current;
+                    }
+                    if item.title.is_none() && preserved_title.is_some() {
+                        item.title = preserved_title;
+                    }
+                    if item.thumbnail.is_none() && preserved_thumbnail.is_some() {
+                        item.thumbnail = preserved_thumbnail;
                     }
                     item.status = ItemStatus::Done;
                     item.error = (failed > 0).then(|| {
@@ -699,16 +768,23 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
         if cancel.load(Ordering::SeqCst) {
             return Err(failure("cancelled before download"));
         }
-        let file = self.download_one(&item.id, 0, 1, &item.request, false)?;
+        let file = self.download_one(&item.id, 0, 1, &item.request, None, false)?;
         if cancel.load(Ordering::SeqCst) {
             return Err(failure("cancelled after download"));
         }
-        self.publish_result(&item.request, &file)?;
+        let download_dir = self.item_download_dir(&item.id);
+        self.publish_result(&item.request, &file, download_dir.as_deref())?;
         let _ = self.engine.cleanup_operation(&item.id);
-        item.title = Some(file.title);
-        if let Some(thumbnail) = file.thumbnail {
-            item.thumbnail = Some(thumbnail);
+        let display_title = file.resolved_display_title();
+        let mut current = self.get_item(&item.id)?;
+        if !display_title.is_empty() {
+            current.title = Some(display_title);
         }
+        if let Some(thumbnail) = file.thumbnail {
+            current.thumbnail = Some(thumbnail);
+        }
+        self.save(&current)?;
+        *item = current;
         Ok((1, 0))
     }
 
@@ -723,12 +799,19 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
             .map_err(|error| failure(error.to_string()))?
             .ok_or_else(|| failure("playlist state missing"))?;
 
+        let mut album_title: Option<String> = None;
         if state.snapshot.is_none() {
             let analysis = self.engine.analyze(&item.request.url)?;
             if cancel.load(Ordering::SeqCst) {
                 return Err(failure("cancelled during playlist analysis"));
             }
-            let AnalyzeResult::Playlist { title, .. } = analysis.result else {
+            let AnalyzeResult::Playlist {
+                title,
+                author,
+                thumbnail,
+                ..
+            } = analysis.result
+            else {
                 return Err(AppError::new(
                     ErrorCode::UnsupportedSite,
                     Some("the selected URL is not a playlist".into()),
@@ -757,17 +840,31 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
             let playlist_title = if title.trim().is_empty() {
                 "Playlist".to_owned()
             } else {
-                title
+                crate::strip_media_extension(&title).to_owned()
             };
+            let display_title = {
+                let formatted = crate::format_display_title(Some(&author), &playlist_title);
+                if formatted.is_empty() {
+                    playlist_title.clone()
+                } else {
+                    formatted
+                }
+            };
+            album_title = Some(playlist_title);
             let snapshot = PlaylistSnapshot {
                 entries,
                 next_index: 0,
             };
             snapshot.validate()?;
             self.db()?
-                .save_playlist_snapshot(&item.id, &playlist_title, &snapshot)
+                .save_playlist_snapshot(&item.id, &display_title, &snapshot)
                 .map_err(|error| failure(error.to_string()))?;
-            *item = self.get_item(&item.id)?;
+            let mut updated = self.get_item(&item.id)?;
+            if updated.thumbnail.is_none() && thumbnail.is_some() {
+                updated.thumbnail = thumbnail;
+                let _ = self.save(&updated);
+            }
+            *item = updated;
             state = self
                 .db()?
                 .get_playlist_state(&item.id)
@@ -779,12 +876,18 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
             .snapshot
             .ok_or_else(|| failure("playlist snapshot missing"))?;
         let total = snapshot.entries.len();
+        let download_dir = self.item_download_dir(&item.id);
         let zip_work_dir = self.zip_work_dir(&item.id);
+        let zip_name = album_title
+            .as_deref()
+            .or(item.title.as_deref())
+            .unwrap_or("playlist");
         let mut archive = if state.zip_enabled {
             Some(AndroidZipOutput::open(
                 self.engine.as_ref(),
                 &zip_work_dir,
-                item.title.as_deref().unwrap_or("playlist"),
+                zip_name,
+                download_dir.as_deref(),
             )?)
         } else {
             None
@@ -856,7 +959,8 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
                 item.request.quality.clone(),
             );
             let operation_id = format!("{}_{index}", item.id);
-            let outcome = self.download_one(&item.id, index, total, &request, true);
+            let entry_album = album_title.as_deref().or(current.title.as_deref());
+            let outcome = self.download_one(&item.id, index, total, &request, entry_album, true);
             let entry_ok = match (archive.as_mut(), outcome) {
                 (Some(zip), Ok(file)) => {
                     if cancel.load(Ordering::SeqCst)
@@ -891,29 +995,31 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
                     self.engine.cleanup_operation(&operation_id)?;
                     true
                 }
-                (None, Ok(file)) => match self.publish_result(&request, &file) {
-                    Ok(()) => {
-                        let _ = self.engine.cleanup_operation(&operation_id);
-                        true
+                (None, Ok(file)) => {
+                    match self.publish_result(&request, &file, download_dir.as_deref()) {
+                        Ok(()) => {
+                            let _ = self.engine.cleanup_operation(&operation_id);
+                            true
+                        }
+                        Err(error)
+                            if matches!(
+                                error.code,
+                                ErrorCode::DiskFull | ErrorCode::PermissionDenied
+                            ) =>
+                        {
+                            let _ = self.engine.cleanup_queue_cache(&item.id);
+                            return Err(error);
+                        }
+                        Err(error) => {
+                            let _ = self.engine.cleanup_operation(&operation_id);
+                            eprintln!(
+                                "Android playlist output failed: {}",
+                                error.detail.unwrap_or_default()
+                            );
+                            false
+                        }
                     }
-                    Err(error)
-                        if matches!(
-                            error.code,
-                            ErrorCode::DiskFull | ErrorCode::PermissionDenied
-                        ) =>
-                    {
-                        let _ = self.engine.cleanup_queue_cache(&item.id);
-                        return Err(error);
-                    }
-                    Err(error) => {
-                        let _ = self.engine.cleanup_operation(&operation_id);
-                        eprintln!(
-                            "Android playlist output failed: {}",
-                            error.detail.unwrap_or_default()
-                        );
-                        false
-                    }
-                },
+                }
                 (_, Err(error))
                     if matches!(
                         error.code,
@@ -1241,11 +1347,14 @@ mod tests {
         cleaned_ops: Mutex<Vec<String>>,
         cleaned_queues: Mutex<Vec<String>>,
         published_singles: Mutex<Vec<String>>,
+        published_dirs: Mutex<Vec<Option<String>>>,
+        pending_zip_dirs: Mutex<Vec<Option<String>>>,
         published_zips: Mutex<Vec<PublishedZipResult>>,
         pending_zips: Mutex<HashMap<String, PathBuf>>,
         wait_on_download: Mutex<Option<Arc<AtomicBool>>>,
         fail_next_publish: Mutex<Option<ErrorCode>>,
         download_calls: Mutex<usize>,
+        recorded_albums: Mutex<Vec<Option<String>>>,
     }
 
     impl MockBackend {
@@ -1258,17 +1367,28 @@ mod tests {
                 cleaned_ops: Mutex::new(Vec::new()),
                 cleaned_queues: Mutex::new(Vec::new()),
                 published_singles: Mutex::new(Vec::new()),
+                published_dirs: Mutex::new(Vec::new()),
+                pending_zip_dirs: Mutex::new(Vec::new()),
                 published_zips: Mutex::new(Vec::new()),
                 pending_zips: Mutex::new(HashMap::new()),
                 wait_on_download: Mutex::new(None),
                 fail_next_publish: Mutex::new(None),
                 download_calls: Mutex::new(0),
+                recorded_albums: Mutex::new(Vec::new()),
             }
         }
     }
 
     impl PendingArchiveStore for MockBackend {
-        fn create_pending(&self, display_name: &str) -> Result<PendingZipHandle, AppError> {
+        fn create_pending(
+            &self,
+            display_name: &str,
+            download_dir: Option<&str>,
+        ) -> Result<PendingZipHandle, AppError> {
+            self.pending_zip_dirs
+                .lock()
+                .unwrap()
+                .push(download_dir.map(str::to_owned));
             let id = uuid::Uuid::new_v4().to_string();
             let uri = format!("content://media/external/downloads/{id}");
             let path = self
@@ -1359,8 +1479,13 @@ mod tests {
             &self,
             request: &DownloadRequest,
             operation_id: &str,
+            album: Option<&str>,
             on_progress: Arc<dyn Fn(EngineProgress) + Send + Sync>,
         ) -> Result<DownloadResult, AppError> {
+            self.recorded_albums
+                .lock()
+                .unwrap()
+                .push(album.map(str::to_owned));
             let call_num = {
                 let mut count = self.download_calls.lock().unwrap();
                 *count += 1;
@@ -1411,7 +1536,9 @@ mod tests {
             Ok(DownloadResult {
                 path: out,
                 title: "Song".into(),
-                thumbnail: None,
+                author: Some("Artist".into()),
+                display_title: Some("Artist - Song".into()),
+                thumbnail: Some("https://example.test/thumb.jpg".into()),
                 bytes: payload.len() as u64,
             })
         }
@@ -1420,6 +1547,7 @@ mod tests {
             &self,
             result: &DownloadResult,
             _request: &DownloadRequest,
+            download_dir: Option<&str>,
         ) -> Result<(), AppError> {
             if let Some(code) = self.fail_next_publish.lock().unwrap().take() {
                 return Err(AppError::new(code, Some("injected publish error".into())));
@@ -1428,6 +1556,10 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(result.title.clone());
+            self.published_dirs
+                .lock()
+                .unwrap()
+                .push(download_dir.map(str::to_owned));
             Ok(())
         }
 
@@ -1601,7 +1733,11 @@ mod tests {
         });
         let history = db.lock().unwrap().get_history().unwrap();
         assert_eq!(history.len(), 1);
-        assert_eq!(history[0].title.as_deref(), Some("Test Mix"));
+        assert_eq!(history[0].title.as_deref(), Some("Tester - Test Mix"));
+        assert_eq!(
+            backend.recorded_albums.lock().unwrap().as_slice(),
+            &[Some("Test Mix".into()), Some("Test Mix".into())]
+        );
 
         let zips = backend.published_zips.lock().unwrap().clone();
         assert_eq!(zips.len(), 1);
@@ -1815,6 +1951,142 @@ mod tests {
             .unwrap()
             .iter()
             .any(|event| event == &format!("removed:{id}")));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn single_download_persists_artist_and_title_to_queue_and_history() {
+        let (root, db, backend, _sink, core) = setup();
+        let gate = Arc::new(AtomicBool::new(false));
+        *backend.wait_on_download.lock().unwrap() = Some(Arc::clone(&gate));
+
+        let id = core
+            .enqueue_with_metadata(
+                DownloadRequest {
+                    url: "https://example.test/single".into(),
+                    format: Format::Mp3,
+                    quality: Quality::Audio { bitrate: 320 },
+                    is_playlist: false,
+                },
+                Some("Initial Artist - Initial Song".into()),
+                None,
+            )
+            .unwrap();
+
+        wait_until(|| {
+            db.lock()
+                .unwrap()
+                .get_queue()
+                .unwrap()
+                .first()
+                .is_some_and(|item| item.id == id && item.title.as_deref() == Some("Track 1"))
+        });
+        core.update_progress(
+            &id,
+            50.0,
+            "downloading",
+            Some("Artist - Song".into()),
+            false,
+        );
+        let queued = db.lock().unwrap().get_queue().unwrap();
+        assert_eq!(queued[0].title.as_deref(), Some("Artist - Song"));
+
+        gate.store(true, Ordering::SeqCst);
+        wait_until(|| {
+            db.lock().unwrap().get_queue().unwrap().is_empty()
+                && core.control.lock().unwrap().active.is_none()
+                && !core.control.lock().unwrap().service_running
+        });
+
+        let history = db.lock().unwrap().get_history().unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].title.as_deref(), Some("Artist - Song"));
+        assert_eq!(backend.recorded_albums.lock().unwrap().as_slice(), &[None]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn selected_android_download_dir_is_captured_at_enqueue_for_singles_and_zips() {
+        let (root, db, backend, _sink, core) = setup();
+        let tree_uri =
+            "content://com.android.externalstorage.documents/tree/primary%3AMusic%2FZownload";
+        {
+            let mut guard = db.lock().unwrap();
+            guard
+                .set_settings(&crate::contract::Settings {
+                    language: Language::En,
+                    zip_playlists: true,
+                    download_dir: Some(tree_uri.into()),
+                })
+                .unwrap();
+        }
+        let gate = Arc::new(AtomicBool::new(false));
+        *backend.wait_on_download.lock().unwrap() = Some(Arc::clone(&gate));
+
+        let single_id = core
+            .enqueue(DownloadRequest {
+                url: "https://example.test/single".into(),
+                format: Format::Mp3,
+                quality: Quality::Audio { bitrate: 320 },
+                is_playlist: false,
+            })
+            .unwrap();
+        let zip_id = core
+            .enqueue(DownloadRequest {
+                url: "https://example.test/playlist".into(),
+                format: Format::Mp3,
+                quality: Quality::Max,
+                is_playlist: true,
+            })
+            .unwrap();
+
+        // Changing settings after enqueue must not affect either queued item.
+        db.lock()
+            .unwrap()
+            .set_settings(&crate::contract::Settings {
+                language: Language::En,
+                zip_playlists: false,
+                download_dir: None,
+            })
+            .unwrap();
+        assert_ne!(single_id, zip_id);
+        gate.store(true, Ordering::SeqCst);
+
+        wait_until(|| {
+            db.lock().unwrap().get_queue().unwrap().is_empty()
+                && core.control.lock().unwrap().active.is_none()
+                && !core.control.lock().unwrap().service_running
+        });
+
+        assert_eq!(
+            backend.published_dirs.lock().unwrap().as_slice(),
+            &[Some(tree_uri.to_owned())]
+        );
+        assert_eq!(
+            backend.pending_zip_dirs.lock().unwrap().as_slice(),
+            &[Some(tree_uri.to_owned())]
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn default_none_download_dir_uses_mediastore_downloads() {
+        let (root, db, backend, _sink, core) = setup();
+        core.enqueue(DownloadRequest {
+            url: "https://example.test/default-single".into(),
+            format: Format::Mp4,
+            quality: Quality::Video { height: 720 },
+            is_playlist: false,
+        })
+        .unwrap();
+
+        wait_until(|| {
+            db.lock().unwrap().get_queue().unwrap().is_empty()
+                && core.control.lock().unwrap().active.is_none()
+                && !core.control.lock().unwrap().service_running
+        });
+
+        assert_eq!(backend.published_dirs.lock().unwrap().as_slice(), &[None]);
         let _ = fs::remove_dir_all(root);
     }
 }

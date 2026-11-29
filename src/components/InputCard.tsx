@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 zahidzta
 
-import { useId } from 'react'
+import { useId, useRef } from 'react'
 import { useStore } from 'zustand'
 import type { Format } from '../../shared/contract'
 import { t, type Locale } from '../i18n'
@@ -16,10 +16,11 @@ interface InputCardProps {
 }
 
 export function InputCard({ locale, flowStore }: InputCardProps) {
-  const { url, format, analyzing, error, setUrl, setFormat, analyze } = useStore(flowStore)
+  const { url, format, analyzing, enqueuing, error, sharedUrlNotice, setUrl, setFormat, analyze } = useStore(flowStore)
   const id = useId()
   const urlId = `${id}-url`
   const errorId = `${id}-error`
+  const inputRef = useRef<HTMLInputElement>(null)
 
   return (
     <Card
@@ -31,23 +32,47 @@ export function InputCard({ locale, flowStore }: InputCardProps) {
         <label htmlFor={urlId} className="block text-small text-text lg:text-body">
           {t(locale, 'input.urlLabel')}
         </label>
-        <input
-          id={urlId}
-          name="url"
-          type="url"
-          inputMode="url"
-          autoComplete="url"
-          spellCheck={false}
-          value={url}
-          onChange={(event) => setUrl(event.target.value)}
-          placeholder={t(locale, 'input.urlPlaceholder')}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? errorId : undefined}
-          className="mt-2 block min-h-11 w-full min-w-0 rounded-control border border-border bg-field px-4 text-body text-text-strong placeholder:text-text-muted lg:min-h-14 lg:px-5"
-        />
+        <div className="relative mt-2">
+          <input
+            ref={inputRef}
+            id={urlId}
+            name="url"
+            type="url"
+            inputMode="url"
+            autoComplete="url"
+            spellCheck={false}
+            value={url}
+            onChange={(event) => setUrl(event.target.value)}
+            placeholder={t(locale, 'input.urlPlaceholder')}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
+            className="block min-h-11 w-full min-w-0 rounded-control border border-border bg-field px-4 pr-12 text-body text-text-strong placeholder:text-text-muted lg:min-h-14 lg:px-5 lg:pr-14"
+          />
+          {url.length > 0 && (
+            <button
+              type="button"
+              aria-label={t(locale, 'input.clearUrl')}
+              disabled={enqueuing}
+              onClick={() => {
+                setUrl('')
+                inputRef.current?.focus()
+              }}
+              className="absolute top-1/2 right-1 inline-flex min-h-11 min-w-11 -translate-y-1/2 items-center justify-center rounded-control text-text hover:text-text-strong disabled:opacity-50"
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5 fill-none stroke-current stroke-2">
+                <path d="M6 6l12 12M18 6 6 18" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          )}
+        </div>
         {error && (
           <p id={errorId} role="alert" className="mt-2 mb-0 text-small text-red-400">
             {t(locale, `errors.${error.code}`)}
+          </p>
+        )}
+        {sharedUrlNotice && !error && (
+          <p role="status" className="mt-2 mb-0 rounded-control border border-selection-border bg-selection px-3 py-2 text-small text-accent-text">
+            {t(locale, 'input.sharedUrlPasted')}
           </p>
         )}
 

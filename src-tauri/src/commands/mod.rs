@@ -285,7 +285,7 @@ pub async fn analyze_url(app: AppHandle, url: String) -> CommandResult<AnalyzeRe
             .map_err(|error| AppError::new(ErrorCode::EngineMissing, Some(error.to_string())))?
             .join("binaries");
         // yt-dlp and JSON parsing are blocking work. Keep them off Tauri's UI thread.
-        return tauri::async_runtime::spawn_blocking(move || {
+        let result = tauri::async_runtime::spawn_blocking(move || {
             let cancel = AtomicBool::new(false);
             let (read_lease, _probation_guard, probation) = updater::begin_invocation(&data)
                 .map_err(|reason| AppError::new(ErrorCode::EngineMissing, Some(reason)))?;
@@ -320,7 +320,11 @@ pub async fn analyze_url(app: AppHandle, url: String) -> CommandResult<AnalyzeRe
                 ErrorCode::Unknown,
                 Some(format!("analysis worker: {error}")),
             )
-        })?;
+        })??;
+        if let Some(cache) = app.try_state::<crate::AnalysisCache>() {
+            cache.remember(&result);
+        }
+        return Ok(result);
     }
     #[cfg(target_os = "android")]
     {
@@ -328,7 +332,7 @@ pub async fn analyze_url(app: AppHandle, url: String) -> CommandResult<AnalyzeRe
             .try_state::<Arc<AndroidEngine<tauri::Wry>>>()
             .ok_or_else(|| deferred("Android engine bridge is unavailable"))?;
         let engine = Arc::clone(engine.inner());
-        return tauri::async_runtime::spawn_blocking(move || {
+        let result = tauri::async_runtime::spawn_blocking(move || {
             engine.analyze(&url).map(|analysis| analysis.result)
         })
         .await
@@ -337,7 +341,11 @@ pub async fn analyze_url(app: AppHandle, url: String) -> CommandResult<AnalyzeRe
                 ErrorCode::Unknown,
                 Some(format!("analysis worker: {error}")),
             )
-        })?;
+        })??;
+        if let Some(cache) = app.try_state::<crate::AnalysisCache>() {
+            cache.remember(&result);
+        }
+        return Ok(result);
     }
     #[cfg(not(any(
         target_os = "windows",
@@ -359,6 +367,28 @@ pub fn enqueue_download(
     app: AppHandle,
     request: DownloadRequest,
 ) -> CommandResult<String> {
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "android"
+    ))]
+    let (mut initial_title, initial_thumbnail) = app
+        .try_state::<crate::AnalysisCache>()
+        .and_then(|cache| cache.lookup(&request.url))
+        .unwrap_or((None, None));
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "android"
+    ))]
+    if initial_title.is_none() {
+        initial_title = database
+            .lock()
+            .ok()
+            .and_then(|db| db.find_history_title(&request).ok().flatten());
+    }
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
     {
         let _ = database;
@@ -366,7 +396,7 @@ pub fn enqueue_download(
         let queue = app
             .try_state::<Arc<QueueCoordinator>>()
             .ok_or_else(|| deferred("desktop queue coordinator unavailable"))?;
-        return queue.enqueue(request);
+        return queue.enqueue_with_metadata(request, initial_title, initial_thumbnail);
     }
     #[cfg(target_os = "android")]
     {
@@ -375,7 +405,7 @@ pub fn enqueue_download(
         return app
             .try_state::<Arc<AndroidQueueCoordinator<tauri::Wry>>>()
             .ok_or_else(|| deferred("Android queue coordinator unavailable"))?
-            .enqueue(request);
+            .enqueue_with_metadata(request, initial_title, initial_thumbnail);
     }
     #[cfg(not(any(
         target_os = "windows",
@@ -670,12 +700,12 @@ pub fn engine_update() -> CommandResult<EngineUpdateInfo> {
     ))
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
 fn app_update_error(reason: String) -> AppError {
     AppError::new(ErrorCode::Unknown, Some(reason))
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
 #[tauri::command]
 pub async fn app_update_check(app: AppHandle) -> CommandResult<AppUpdateInfo> {
     crate::app_update::check_daily(&app)
@@ -683,7 +713,7 @@ pub async fn app_update_check(app: AppHandle) -> CommandResult<AppUpdateInfo> {
         .map_err(app_update_error)
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
 #[tauri::command]
 pub async fn app_update_install(app: AppHandle) -> CommandResult<()> {
     crate::app_update::install_available(&app)
@@ -691,35 +721,19 @@ pub async fn app_update_install(app: AppHandle) -> CommandResult<()> {
         .map_err(app_update_error)
 }
 
-#[cfg(target_os = "linux")]
-#[tauri::command]
-pub async fn app_update_check(app: AppHandle) -> CommandResult<AppUpdateInfo> {
-    crate::app_update::check_daily(&app)
-        .await
-        .map_err(app_update_error)
-}
-
-#[cfg(target_os = "linux")]
-#[tauri::command]
-pub async fn app_update_install(app: AppHandle) -> CommandResult<()> {
-    crate::app_update::install_available(&app)
-        .await
-        .map_err(app_update_error)
-}
-
-#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android")))]
 #[tauri::command]
 pub fn app_update_check() -> CommandResult<AppUpdateInfo> {
     Err(deferred(
-        "app updates are currently supported on Windows only",
+        "app updates are currently supported on Windows, Linux, and Android only",
     ))
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "android")))]
 #[tauri::command]
 pub fn app_update_install() -> CommandResult<()> {
     Err(deferred(
-        "app updates are currently supported on Windows only",
+        "app updates are currently supported on Windows, Linux, and Android only",
     ))
 }
 

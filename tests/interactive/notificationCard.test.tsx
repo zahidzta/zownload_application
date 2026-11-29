@@ -117,7 +117,7 @@ test('dismissal waits for success, preserves a failed notification, and restores
   expect(within(card).getByRole('alert')).not.toBeNull()
   resolveSuccess()
   await waitFor(() => expect(screen.queryByRole('region', { name: 'Download errors' })).toBeNull())
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Switch to Spanish' }))
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Go to home' }))
   expect(await simulator.call('get_error_notifications', {})).toEqual([])
   expect(flowStore.getState().notifications).toEqual([])
   expect(id).toBeTruthy()
