@@ -4,6 +4,7 @@
 package com.zownload.app
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,6 +12,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -87,6 +89,27 @@ class MainActivity : TauriActivity() {
         } catch (error: Exception) {
           dispatchFolderPicked(null, error.message ?: "folder_picker_unavailable")
         }
+      }
+    }
+
+    @JavascriptInterface
+    fun openExternalUrl(url: String): Boolean {
+      val target = url.trim()
+      if (!isAllowedDeveloperUrl(target)) {
+        return false
+      }
+      return try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
+          addCategory(Intent.CATEGORY_BROWSABLE)
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        Log.i("Zownload6A", "OPEN_DEVELOPER_URL url=$target")
+        startActivity(intent)
+        true
+      } catch (_: ActivityNotFoundException) {
+        false
+      } catch (_: Exception) {
+        false
       }
     }
   }

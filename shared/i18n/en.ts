@@ -132,7 +132,12 @@ export const en = {
     downloadNewApk: 'Download new APK',
     openingApkLink: 'Opening APK link…',
     developer: 'Developer information',
-    developerPlaceholder: 'Developer details will be added before release.',
+    developerOpenSource: 'Zownload is an open-source project.',
+    developerAuthorLabel: 'Author',
+    developerVersionLabel: 'Version',
+    developerLicenseLabel: 'License',
+    developerRepositoryLabel: 'Repository',
+    developerOpenLinkFailed: 'Could not open the link in your browser.',
   },
   errors,
 } as const

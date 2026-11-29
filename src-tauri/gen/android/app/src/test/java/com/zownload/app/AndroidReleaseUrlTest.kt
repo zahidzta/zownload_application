@@ -69,4 +69,13 @@ class AndroidReleaseUrlTest {
         assertFalse(isAllowedAndroidReleasesApiUrl("https://evil.example/releases/latest", isDebug = false))
         assertFalse(isAllowedAndroidReleasesApiUrl("https://evil.example/releases/latest", isDebug = true))
     }
+
+    @Test
+    fun developerUrlAllowlistPermitsOnlyAuthorAndRepositoryHttpsLinks() {
+        assertTrue(isAllowedDeveloperUrl("https://github.com/zahidzta"))
+        assertTrue(isAllowedDeveloperUrl("https://github.com/zahidzta/zownload_application"))
+        assertFalse(isAllowedDeveloperUrl("http://github.com/zahidzta"))
+        assertFalse(isAllowedDeveloperUrl("https://github.com/zahidzta/other"))
+        assertFalse(isAllowedDeveloperUrl("https://example.com"))
+    }
 }

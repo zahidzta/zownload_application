@@ -54,6 +54,7 @@ pub(crate) trait AndroidEngineBackend: PendingArchiveStore + Send + Sync {
         percent: i32,
         indeterminate: bool,
         timeout_detail: &str,
+        language: &str,
     ) -> Result<(), AppError>;
     fn update_foreground_progress(
         &self,
@@ -61,6 +62,7 @@ pub(crate) trait AndroidEngineBackend: PendingArchiveStore + Send + Sync {
         detail: &str,
         percent: i32,
         indeterminate: bool,
+        language: &str,
     ) -> Result<(), AppError>;
     fn stop_foreground_service(&self) -> Result<(), AppError>;
     fn check_update(&self) -> Result<EngineUpdateInfo, AppError>;
@@ -127,6 +129,13 @@ fn io_failure(error: std::io::Error) -> AppError {
         _ => ErrorCode::Unknown,
     };
     AppError::new(code, Some(error.to_string()))
+}
+
+fn language_tag(language: Language) -> &'static str {
+    match language {
+        Language::En => "en",
+        Language::Es => "es",
+    }
 }
 
 fn service_text(language: Language, item: &QueueItem) -> (String, String, i32, bool, String) {
@@ -243,10 +252,15 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
         if !should_update {
             return;
         }
-        let (title, detail, percent, indeterminate, _) = service_text(self.language(), item);
-        let _ = self
-            .engine
-            .update_foreground_progress(&title, &detail, percent, indeterminate);
+        let language = self.language();
+        let (title, detail, percent, indeterminate, _) = service_text(language, item);
+        let _ = self.engine.update_foreground_progress(
+            &title,
+            &detail,
+            percent,
+            indeterminate,
+            language_tag(language),
+        );
     }
 
     fn stop_service_if_running(&self) {
@@ -381,6 +395,7 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
 
         let (svc_title, svc_detail, svc_percent, svc_indeterminate, timeout_detail) =
             service_text(language, &item);
+        let lang_tag = language_tag(language);
         if need_start {
             if let Err(error) = self.engine.start_foreground_service(
                 &svc_title,
@@ -388,6 +403,7 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
                 svc_percent,
                 svc_indeterminate,
                 &timeout_detail,
+                lang_tag,
             ) {
                 if let Ok(mut control) = self.control.lock() {
                     control.service_running = false;
@@ -400,6 +416,7 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
                 &svc_detail,
                 svc_percent,
                 svc_indeterminate,
+                lang_tag,
             );
         }
 
@@ -1637,6 +1654,7 @@ mod tests {
             _percent: i32,
             _indeterminate: bool,
             timeout_detail: &str,
+            _language: &str,
         ) -> Result<(), AppError> {
             self.service_calls.lock().unwrap().push(ServiceCall::Start {
                 title: title.to_owned(),
@@ -1651,6 +1669,7 @@ mod tests {
             detail: &str,
             percent: i32,
             _indeterminate: bool,
+            _language: &str,
         ) -> Result<(), AppError> {
             self.service_calls
                 .lock()
@@ -2192,5 +2211,105 @@ mod tests {
 
         drop(events);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn service_text_localizes_status_and_timeout_messages_in_en_and_es() {
+        let base_item = |status: ItemStatus, progress: Progress| QueueItem {
+            id: "item-1".into(),
+            request: DownloadRequest {
+                url: "https://example.test/watch".into(),
+                format: Format::Mp3,
+                quality: crate::contract::Quality::Audio { bitrate: 128 },
+                is_playlist: matches!(progress, Progress::Playlist { .. }),
+            },
+            title: Some("Sample".into()),
+            thumbnail: None,
+            status,
+            progress,
+            error: None,
+        };
+
+        let (_, en_analyzing, _, en_indet, en_timeout) = service_text(
+            Language::En,
+            &base_item(ItemStatus::Analyzing, Progress::Single { percent: 0.0 }),
+        );
+        assert_eq!(en_analyzing, "Analyzing...");
+        assert!(en_indet);
+        assert_eq!(en_timeout, "Downloads paused. Open Zownload to continue.");
+
+        let (_, es_analyzing, _, _, es_timeout) = service_text(
+            Language::Es,
+            &base_item(ItemStatus::Analyzing, Progress::Single { percent: 0.0 }),
+        );
+        assert_eq!(es_analyzing, "Analizando...");
+        assert_eq!(
+            es_timeout,
+            "Descargas pausadas. Abre Zownload para continuar."
+        );
+
+        let (_, en_post, _, _, _) = service_text(
+            Language::En,
+            &base_item(
+                ItemStatus::PostProcessing,
+                Progress::Single { percent: 100.0 },
+            ),
+        );
+        let (_, es_post, _, _, _) = service_text(
+            Language::Es,
+            &base_item(
+                ItemStatus::PostProcessing,
+                Progress::Single { percent: 100.0 },
+            ),
+        );
+        assert_eq!(en_post, "Processing...");
+        assert_eq!(es_post, "Procesando...");
+
+        let (_, en_pack, _, _, _) = service_text(
+            Language::En,
+            &base_item(
+                ItemStatus::Packaging,
+                Progress::Playlist {
+                    done: 2,
+                    failed: 0,
+                    total: 2,
+                    current_title: None,
+                    current_percent: 100.0,
+                },
+            ),
+        );
+        let (_, es_pack, _, _, _) = service_text(
+            Language::Es,
+            &base_item(
+                ItemStatus::Packaging,
+                Progress::Playlist {
+                    done: 2,
+                    failed: 0,
+                    total: 2,
+                    current_title: None,
+                    current_percent: 100.0,
+                },
+            ),
+        );
+        assert_eq!(en_pack, "Packaging ZIP...");
+        assert_eq!(es_pack, "Empaquetando ZIP...");
+
+        let (title, detail, pct, indet, _) = service_text(
+            Language::Es,
+            &base_item(
+                ItemStatus::Downloading,
+                Progress::Playlist {
+                    done: 1,
+                    failed: 0,
+                    total: 4,
+                    current_title: Some("Track 2".into()),
+                    current_percent: 50.0,
+                },
+            ),
+        );
+        assert_eq!(title, "Sample");
+        assert_eq!(detail, "1/4 · Track 2");
+        assert_eq!(pct, 38);
+        assert!(!indet);
     }
 }

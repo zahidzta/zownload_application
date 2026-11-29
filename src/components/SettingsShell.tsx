@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 zahidzta
 
-import { useEffect, useRef, useState } from 'react'
+import { isTauri } from '@tauri-apps/api/core'
+import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { useStore } from 'zustand'
 import type { Locale } from '../i18n'
 import { t } from '../i18n'
@@ -11,6 +12,23 @@ import { Card } from './ui/Card'
 import { Page } from './ui/Page'
 
 export type FolderPicker = () => Promise<string | null>
+export type ExternalUrlOpener = (url: string) => boolean | void | Promise<boolean | void>
+
+const AUTHOR_GITHUB_URL = 'https://github.com/zahidzta'
+const REPOSITORY_URL = 'https://github.com/zahidzta/zownload_application'
+const APP_LICENSE = 'GPL-3.0-or-later'
+
+function GitHubIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" className="h-5 w-5 shrink-0 fill-current">
+      <path
+        fillRule="evenodd"
+        clipRule="evenodd"
+        d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"
+      />
+    </svg>
+  )
+}
 
 // A browser preview may render Settings without calling the native plugin.
 async function pickDesktopFolder(): Promise<string | null> {
@@ -85,14 +103,18 @@ interface SettingsShellProps {
   flowStore: DownloadFlowStore
   isAndroid?: boolean
   pickFolder?: FolderPicker
+  openExternalUrl?: ExternalUrlOpener
 }
 
 const fieldClass = 'min-h-11 rounded-control border border-border bg-field px-3 text-text-strong'
 const actionClass = 'rounded-control border border-border px-stack text-accent-text'
+const linkClass =
+  'inline-flex min-h-11 items-center gap-2 rounded-control text-accent-text underline underline-offset-4 hover:text-text-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus'
 
 export function SettingsShell({ locale, onBack, onChangeLanguage, flowStore,
   isAndroid = /Android/i.test(typeof navigator === 'undefined' ? '' : navigator.userAgent),
-  pickFolder = isAndroid ? pickAndroidFolder : pickDesktopFolder }: SettingsShellProps) {
+  pickFolder = isAndroid ? pickAndroidFolder : pickDesktopFolder,
+  openExternalUrl }: SettingsShellProps) {
   const backButton = useRef<HTMLButtonElement>(null)
   const settings = useStore(flowStore, (state) => state.settings)
   const engineInfo = useStore(flowStore, (state) => state.engineInfo)
@@ -104,8 +126,44 @@ export function SettingsShell({ locale, onBack, onChangeLanguage, flowStore,
   const actionError = useStore(flowStore, (state) => state.actionError)
   const [picking, setPicking] = useState(false)
   const [pickerError, setPickerError] = useState(false)
+  const [linkError, setLinkError] = useState(false)
 
   useEffect(() => { backButton.current?.focus() }, [])
+
+  const appVersion = typeof __APP_VERSION__ === 'string'
+    ? __APP_VERSION__
+    : (appUpdateInfo?.current ?? '0.0.4')
+
+  async function handleDeveloperLink(url: string, event: MouseEvent<HTMLAnchorElement>) {
+    setLinkError(false)
+    if (openExternalUrl) {
+      event.preventDefault()
+      try {
+        const opened = await openExternalUrl(url)
+        if (opened === false) setLinkError(true)
+      } catch {
+        setLinkError(true)
+      }
+      return
+    }
+    if (isAndroid && typeof window !== 'undefined' && typeof window.__zownloadAndroid?.openExternalUrl === 'function') {
+      event.preventDefault()
+      try {
+        if (!window.__zownloadAndroid.openExternalUrl(url)) {
+          setLinkError(true)
+        }
+      } catch {
+        setLinkError(true)
+      }
+      return
+    }
+    if (isTauri()) {
+      event.preventDefault()
+      // Rust's external_links::on_navigation plugin intercepts this allowlisted
+      // URL, launches the system browser, and cancels WebView navigation.
+      window.location.assign(url)
+    }
+  }
 
   async function selectFolder() {
     if (picking || !settings) return
@@ -209,7 +267,39 @@ export function SettingsShell({ locale, onBack, onChangeLanguage, flowStore,
           </section>
           <section aria-labelledby="settings-developer-heading" className="space-y-compact border-t border-border pt-section">
             <h3 id="settings-developer-heading" className="font-medium text-text-strong">{t(locale, 'settings.developer')}</h3>
-            <p className="text-small">{t(locale, 'settings.developerPlaceholder')}</p>
+            <p className="text-small">{t(locale, 'settings.developerOpenSource')}</p>
+            <dl className="space-y-compact text-small">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <dt className="min-w-24 font-medium text-text-strong">{t(locale, 'settings.developerAuthorLabel')}</dt>
+                <dd>
+                  <a href={AUTHOR_GITHUB_URL} target="_blank" rel="noopener noreferrer"
+                    onClick={(event) => { void handleDeveloperLink(AUTHOR_GITHUB_URL, event) }}
+                    className={linkClass}>
+                    <GitHubIcon />
+                    <span>zahidzta</span>
+                  </a>
+                </dd>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <dt className="min-w-24 font-medium text-text-strong">{t(locale, 'settings.developerVersionLabel')}</dt>
+                <dd className="text-text-strong">{appVersion}</dd>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <dt className="min-w-24 font-medium text-text-strong">{t(locale, 'settings.developerLicenseLabel')}</dt>
+                <dd className="text-text-strong">{APP_LICENSE}</dd>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <dt className="min-w-24 font-medium text-text-strong">{t(locale, 'settings.developerRepositoryLabel')}</dt>
+                <dd className="min-w-0">
+                  <a href={REPOSITORY_URL} target="_blank" rel="noopener noreferrer"
+                    onClick={(event) => { void handleDeveloperLink(REPOSITORY_URL, event) }}
+                    className={`${linkClass} break-all`}>
+                    {REPOSITORY_URL}
+                  </a>
+                </dd>
+              </div>
+            </dl>
+            {linkError && <p role="alert" className="text-small text-danger">{t(locale, 'settings.developerOpenLinkFailed')}</p>}
           </section>
         </div>
       </Card>

@@ -124,7 +124,12 @@ export const es = {
     downloadNewApk: 'Descargar nuevo APK',
     openingApkLink: 'Abriendo enlace del APK…',
     developer: 'Información del desarrollador',
-    developerPlaceholder: 'Los datos del desarrollador se añadirán antes del lanzamiento.',
+    developerOpenSource: 'Zownload es un proyecto de código abierto.',
+    developerAuthorLabel: 'Autor',
+    developerVersionLabel: 'Versión',
+    developerLicenseLabel: 'Licencia',
+    developerRepositoryLabel: 'Repositorio',
+    developerOpenLinkFailed: 'No se pudo abrir el enlace en tu navegador.',
   },
   errors: {
     invalid_url: 'Introduce una URL válida.',
