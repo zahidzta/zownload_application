@@ -583,7 +583,10 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
             return Err(error);
         }
         if let Err(error) = std::fs::remove_file(&result.path) {
-            eprintln!("could not remove published Android engine source: {error}");
+            crate::diagnostics::log_warn(
+                "android-queue",
+                format!("could not remove published Android engine source: {error}"),
+            );
         }
         Ok(())
     }
@@ -1012,9 +1015,12 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
                         }
                         Err(error) => {
                             let _ = self.engine.cleanup_operation(&operation_id);
-                            eprintln!(
-                                "Android playlist output failed: {}",
-                                error.detail.unwrap_or_default()
+                            crate::diagnostics::log_warn(
+                                "android-queue",
+                                format!(
+                                    "Android playlist output failed: {}",
+                                    error.detail.unwrap_or_default()
+                                ),
                             );
                             false
                         }
@@ -1043,9 +1049,12 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
                 }
                 (_, Err(error)) => {
                     let _ = self.engine.cleanup_operation(&operation_id);
-                    eprintln!(
-                        "Android playlist entry failed: {}",
-                        error.detail.unwrap_or_default()
+                    crate::diagnostics::log_warn(
+                        "android-queue",
+                        format!(
+                            "Android playlist entry failed: {}",
+                            error.detail.unwrap_or_default()
+                        ),
                     );
                     false
                 }

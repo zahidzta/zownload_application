@@ -224,7 +224,10 @@ impl QueueCoordinator {
         (self.emit)(QueueEvent::Updated(item));
         drop(control);
         if let Err(error) = self.kick() {
-            eprintln!("could not start accepted queue item: {error:?}");
+            crate::diagnostics::log_warn(
+                "queue",
+                format!("could not start accepted queue item: {error:?}"),
+            );
         }
         Ok(id)
     }
@@ -239,7 +242,10 @@ impl QueueCoordinator {
         }
         if self.app_data.join("engine/engine.json").exists() {
             if let Err(error) = updater::activate_pending(&self.app_data) {
-                eprintln!("pending yt-dlp activation deferred: {error}");
+                crate::diagnostics::log_warn(
+                    "queue",
+                    format!("pending yt-dlp activation deferred: {error}"),
+                );
             }
         }
         let db = self.db()?;
@@ -540,7 +546,10 @@ impl QueueCoordinator {
                     if let Ok(mut current) = self.item(&id) {
                         if matches!(current.status, ItemStatus::Done | ItemStatus::Failed) {
                             // A failed settlement can be retried by terminal recovery on reopen.
-                            eprintln!("playlist settlement deferred: {error:?}");
+                            crate::diagnostics::log_warn(
+                                "queue",
+                                format!("playlist settlement deferred: {error:?}"),
+                            );
                         } else {
                             let zip_enabled = self
                                 .db()
@@ -1186,7 +1195,10 @@ impl QueueCoordinator {
         self.save(&item)?;
         drop(_control);
         if let Err(error) = self.kick() {
-            eprintln!("could not start resumed queue item: {error:?}");
+            crate::diagnostics::log_warn(
+                "queue",
+                format!("could not start resumed queue item: {error:?}"),
+            );
         }
         Ok(())
     }
@@ -1235,7 +1247,10 @@ impl QueueCoordinator {
         (self.emit)(QueueEvent::Removed(id.into()));
         drop(control);
         if let Err(error) = self.kick() {
-            eprintln!("could not start next queue item: {error:?}");
+            crate::diagnostics::log_warn(
+                "queue",
+                format!("could not start next queue item: {error:?}"),
+            );
         }
         Ok(())
     }

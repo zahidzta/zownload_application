@@ -52,3 +52,132 @@ if ($Case -eq 'a11y') {
 
     Write-Output 'PASS: Gate 6A V1 accessibility baseline (contrast, keyboard, Escape, focus, ARIA, reduced-motion) passed.'
 }
+elseif ($Case -eq 'diagnostics') {
+    Push-Location $root
+    try {
+        & cargo fmt --check --manifest-path src-tauri/Cargo.toml
+        Assert-True ($LASTEXITCODE -eq 0) "cargo fmt --check failed with exit code $LASTEXITCODE."
+
+        $hasWinResources = Test-Path -LiteralPath (Join-Path $root 'src-tauri\resources\windows-engine\yt-dlp.exe') -PathType Leaf
+        $hadTauriConfig = Test-Path Env:TAURI_CONFIG
+        $prevTauriConfig = $env:TAURI_CONFIG
+        if (-not $hasWinResources) {
+            $env:TAURI_CONFIG = '{"bundle":{"resources":null}}'
+        }
+        try {
+            $prevPref = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            $diagTestOut = ((& cargo test --manifest-path src-tauri/Cargo.toml diagnostics::tests 2>&1 | ForEach-Object { "$_" }) -join [Environment]::NewLine)
+            $diagExit = $LASTEXITCODE
+            $ErrorActionPreference = $prevPref
+            Write-Output $diagTestOut
+            Assert-True ($diagExit -eq 0) "cargo test diagnostics::tests failed with exit code $diagExit."
+            Assert-True ($diagTestOut -match '3 passed') 'Expected 3 passing diagnostics::tests.'
+
+            & cargo test --manifest-path src-tauri/Cargo.toml
+            Assert-True ($LASTEXITCODE -eq 0) "cargo test failed with exit code $LASTEXITCODE."
+        }
+        finally {
+            if (-not $hasWinResources) {
+                if ($hadTauriConfig) { $env:TAURI_CONFIG = $prevTauriConfig } else { Remove-Item Env:TAURI_CONFIG -ErrorAction SilentlyContinue }
+            }
+        }
+
+        $ndkHome = Join-Path $env:LOCALAPPDATA 'Android\Sdk\ndk\30.0.16248370'
+        if (Test-Path -LiteralPath $ndkHome -PathType Container) {
+            $ndkPrebuilt = if ($env:OS -eq 'Windows_NT') { 'windows-x86_64' } else { 'linux-x86_64' }
+            $clangSuffix = if ($env:OS -eq 'Windows_NT') { '.cmd' } else { '' }
+            $arSuffix = if ($env:OS -eq 'Windows_NT') { '.exe' } else { '' }
+            $ndkBin = Join-Path $ndkHome "toolchains\llvm\prebuilt\$ndkPrebuilt\bin"
+            $env:CC_aarch64_linux_android = Join-Path $ndkBin "aarch64-linux-android24-clang$clangSuffix"
+            $env:CXX_aarch64_linux_android = Join-Path $ndkBin "aarch64-linux-android24-clang++$clangSuffix"
+            $env:AR_aarch64_linux_android = Join-Path $ndkBin "llvm-ar$arSuffix"
+            $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = $env:CC_aarch64_linux_android
+
+            & cargo check --manifest-path src-tauri/Cargo.toml --target aarch64-linux-android
+            Assert-True ($LASTEXITCODE -eq 0) "Android cargo check failed with exit code $LASTEXITCODE."
+        }
+
+        & npm.cmd run build
+        Assert-True ($LASTEXITCODE -eq 0) "npm run build failed with exit code $LASTEXITCODE."
+    }
+    finally {
+        Pop-Location
+    }
+
+    # Strict CSP validation
+    $tauriConf = Get-Content -LiteralPath (Join-Path $root 'src-tauri\tauri.conf.json') -Raw | ConvertFrom-Json
+    $csp = [string]$tauriConf.app.security.csp
+    Assert-True (-not [string]::IsNullOrWhiteSpace($csp)) 'app.security.csp must not be null or empty.'
+    foreach ($required in @(
+        "default-src 'self'",
+        "script-src 'self'",
+        "connect-src",
+        "ipc:",
+        "http://ipc.localhost",
+        "img-src",
+        "https:",
+        "object-src 'none'",
+        "frame-ancestors 'none'"
+    )) {
+        Assert-True ($csp.Contains($required)) "Strict CSP is missing required directive fragment: $required"
+    }
+    Assert-True ($csp -notmatch "unsafe-eval|\*") 'Strict CSP must not allow unsafe-eval or wildcard *.'
+    Assert-True ($csp -notmatch "script-src[^;]*unsafe-inline") 'Strict CSP must not allow unsafe-inline in script-src.'
+
+    # Static zero-telemetry and no-outbound-fetch audit
+    $bannedTelemetry = '(?i)\b(sentry|posthog|mixpanel|amplitude|segmentio|google-analytics|gtag|googletagmanager|firebase|crashlytics|bugsnag|datadog|plausible|matomo|newrelic|rollbar|raygun|appcenter|flurry|umami|sendBeacon)\b|@segment/|clarity\.ms'
+    $scanTargets = @(
+        (Join-Path $root 'package.json'),
+        (Join-Path $root 'index.html'),
+        (Join-Path $root 'src-tauri\Cargo.toml'),
+        (Join-Path $root 'src-tauri\gen\android\app\build.gradle.kts')
+    )
+    $scanDirs = @(
+        (Join-Path $root 'src'),
+        (Join-Path $root 'shared'),
+        (Join-Path $root 'src-tauri\src'),
+        (Join-Path $root 'src-tauri\gen\android\app\src\main\java\com\zownload\app')
+    )
+    foreach ($dir in $scanDirs) {
+        if (Test-Path -LiteralPath $dir -PathType Container) {
+            $scanTargets += @(Get-ChildItem -LiteralPath $dir -File | Select-Object -ExpandProperty FullName)
+        }
+        if ($dir -eq (Join-Path $root 'src') -or $dir -eq (Join-Path $root 'shared') -or $dir -eq (Join-Path $root 'src-tauri\src')) {
+            $scanTargets += @(Get-ChildItem -LiteralPath $dir -Recurse -File | Select-Object -ExpandProperty FullName)
+        }
+    }
+    $scanTargets = @($scanTargets | Select-Object -Unique)
+    foreach ($file in $scanTargets) {
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+        $ext = [System.IO.Path]::GetExtension($file)
+        if ($ext -notin @('.ts', '.tsx', '.js', '.mjs', '.rs', '.kt', '.json', '.toml', '.kts', '.html', '.css')) { continue }
+        $content = Get-Content -LiteralPath $file -Raw -Encoding UTF8
+        Assert-True ($content -notmatch $bannedTelemetry) "Banned telemetry/analytics token found in $file"
+    }
+
+    $srcFiles = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File -Include *.ts,*.tsx)
+    foreach ($file in $srcFiles) {
+        $content = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8
+        Assert-True ($content -notmatch '\bfetch\s*\(|XMLHttpRequest|new\s+WebSocket|new\s+EventSource') `
+            "Disallowed browser network API found in $($file.FullName)"
+    }
+
+    foreach ($preview in @('src\components\SinglePreview.tsx', 'src\components\PlaylistPreview.tsx')) {
+        $previewText = Get-Content -LiteralPath (Join-Path $root $preview) -Raw -Encoding UTF8
+        Assert-True ($previewText.Contains('referrerPolicy="no-referrer"')) "$preview must keep referrerPolicy=`"no-referrer`" on remote thumbnails."
+    }
+
+    foreach ($prodFile in @(
+        'src-tauri\src\lib.rs',
+        'src-tauri\src\commands\mod.rs',
+        'src-tauri\src\engine\queue.rs',
+        'src-tauri\src\engine\android.rs',
+        'src-tauri\src\engine\android_queue.rs'
+    )) {
+        $prodText = Get-Content -LiteralPath (Join-Path $root $prodFile) -Raw -Encoding UTF8
+        Assert-True ($prodText -notmatch '\beprintln!\s*\(') "Unrouted eprintln! found in $prodFile; use diagnostics logger."
+    }
+
+    Write-Output 'PASS: Gate 6A V2 local rotating diagnostics, strict CSP, and zero-telemetry audit passed.'
+}

@@ -17,6 +17,7 @@ pub(crate) mod android_zip;
 pub mod app_update;
 mod commands;
 pub mod contract;
+pub mod diagnostics;
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 pub mod engine;
 #[cfg(target_os = "android")]
@@ -144,7 +145,13 @@ pub fn run() {
             app.manage(AnalysisCache::default());
             // Production persistence is shared by desktop and Android. The old
             // 0C spike database remains separate until its bridge is retired.
-            let path = app.path().app_local_data_dir()?.join("zownload.sqlite3");
+            let app_data = app.path().app_local_data_dir()?;
+            let _ = diagnostics::init(&app_data);
+            diagnostics::log_info(
+                "app",
+                format!("starting Zownload {}", app.package_info().version),
+            );
+            let path = app_data.join("zownload.sqlite3");
             let database = std::sync::Arc::new(std::sync::Mutex::new(
                 persistence::Database::open_at(&path)?,
             ));
@@ -155,11 +162,14 @@ pub fn run() {
                 let supervisor = engine::process::Supervisor::install()?;
                 app.manage(std::sync::Arc::clone(&supervisor));
                 let resources = app.path().resource_dir()?.join("binaries");
-                let data = app.path().app_local_data_dir()?;
+                let data = app_data;
                 let status =
                     engine::bootstrap(&resources, &data, &app.package_info().version.to_string());
                 if let engine::EngineStatus::Unavailable(reason) = &status {
-                    eprintln!("desktop engine unavailable: {reason}");
+                    diagnostics::log_error(
+                        "engine",
+                        format!("desktop engine unavailable: {reason}"),
+                    );
                 }
                 let engine_ready = matches!(status, engine::EngineStatus::Ready(_));
                 let ready = match &status {
@@ -178,7 +188,10 @@ pub fn run() {
                 );
                 app.manage(std::sync::Arc::clone(&queue));
                 if let Err(error) = queue.kick() {
-                    eprintln!("could not start saved queue: {error:?}");
+                    diagnostics::log_warn(
+                        "queue",
+                        format!("could not start saved queue: {error:?}"),
+                    );
                 }
                 if engine_ready {
                     let data = data.clone();
@@ -191,14 +204,20 @@ pub fn run() {
                         match checked {
                             Ok(true) => {
                                 if let Err(error) = queue.kick() {
-                                    eprintln!(
-                                        "could not activate startup yt-dlp update: {error:?}"
+                                    diagnostics::log_warn(
+                                        "updater",
+                                        format!(
+                                            "could not activate startup yt-dlp update: {error:?}"
+                                        ),
                                     );
                                 }
                             }
                             Ok(false) => (),
                             Err(error) => {
-                                eprintln!("startup yt-dlp update check failed: {error}")
+                                diagnostics::log_warn(
+                                    "updater",
+                                    format!("startup yt-dlp update check failed: {error}"),
+                                );
                             }
                         }
                     });
