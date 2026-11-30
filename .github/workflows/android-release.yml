@@ -181,6 +181,8 @@ jobs:
           echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
           echo "NDK_HOME=$sdk_root/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$sdk_root/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$sdk_root/ndk/30.0.16248370" >> "$GITHUB_ENV"
 
       - name: Install pinned Rust 1.99.1 and aarch64-linux-android target
         run: |
