@@ -142,6 +142,52 @@ if ($Case -eq 'scope-macos-defer') {
     Assert-GitDiffClean
     Write-Output 'PASS: Gate 6B scope-macos-defer verification succeeded.'
 }
+elseif ($Case -eq 'release-ci') {
+    & $pythonExe (Join-Path $root 'scripts\gate-6b\test-verify-release.py')
+    Assert-True ($LASTEXITCODE -eq 0) 'test-verify-release.py failed.'
+    & $pythonExe (Join-Path $root 'scripts\gate-5c\test-release-android.py')
+    Assert-True ($LASTEXITCODE -eq 0) 'test-release-android.py failed.'
+
+    $androidWf = Join-Path $root '.github\workflows\android-release.yml'
+    Assert-WorkflowYaml -PythonExe $pythonExe -WorkflowPaths @($androidWf)
+    $wfText = Get-Content -LiteralPath $androidWf -Raw -Encoding UTF8
+    Assert-True ($wfText -notmatch '5A-06.*blocker|android-release-blocker-guard') 'Obsolete 5A-06 blocker guard still exists in android-release.yml.'
+    foreach ($secret in @(
+        'ZOWNLOAD_ANDROID_KEYSTORE_BASE64',
+        'ZOWNLOAD_ANDROID_KEYSTORE_PASSWORD',
+        'ZOWNLOAD_ANDROID_KEY_ALIAS',
+        'ZOWNLOAD_ANDROID_KEY_PASSWORD'
+    )) {
+        Assert-True ($wfText.Contains($secret)) "android-release.yml is missing secret reference: $secret"
+    }
+    Assert-True ($wfText -match 'if:\s*always\(\)') 'android-release.yml must clean up decoded keystore under if: always().'
+    Assert-True ($wfText -match 'apksigner' -and $wfText -match 'release-config\.json') 'android-release.yml must verify signed APK with apksigner and release-config.json.'
+    Assert-True ($wfText -match '\*\.aab') 'android-release.yml must reject any generated .aab output.'
+    Assert-True ($wfText -match 'scripts/gate-6b/verify-release\.py') 'android-release.yml must run unified verify-release.py.'
+
+    $stageScript = Get-Content -LiteralPath (Join-Path $root 'scripts\gate-5a\stage-android-package.ps1') -Raw -Encoding UTF8
+    Assert-True ($stageScript -notmatch "-replace '/', '\\'") 'stage-android-package.ps1 must use cross-platform DirectorySeparatorChar instead of hardcoded backslash.'
+
+    Push-Location $root
+    try {
+        $tracked = @(& git ls-files)
+    }
+    finally {
+        Pop-Location
+    }
+    $forbidden = @($tracked | Where-Object {
+        $_ -match '\.(apk|aab|keystore|jks|p12)$' -or
+        $_ -match '(^|/)signing\.properties$' -or
+        $_ -eq 'src-tauri/gen/android/keystore.properties'
+    })
+    Assert-True ($forbidden.Count -eq 0) "Forbidden signing or Android binary tracked in git: $($forbidden -join ', ')"
+
+    Assert-MarkdownLinks -Files @(
+        (Join-Path $root 'docs\gates\evidence\6b\6b-03-release-ci.md')
+    )
+    Assert-GitDiffClean
+    Write-Output 'PASS: Gate 6B release-ci verification succeeded.'
+}
 else {
     throw "Verification case '$Case' is not implemented yet in scripts/gate-6b/verify.ps1."
 }

@@ -1,10 +1,11 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+﻿# SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 zahidzta
 
 param()
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+$sep = [System.IO.Path]::DirectorySeparatorChar
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $work = Join-Path $root 'work/android/gate-5a/5a-06-package'
@@ -81,7 +82,7 @@ function Add-SourceMaterial {
 function Add-PackageFile {
     param([string]$Source, [string]$PackagePath, [string]$ApkPath, [string]$Component, [System.Collections.Generic.List[object]]$Files)
     Assert-True (Test-Path -LiteralPath $Source -PathType Leaf) "Missing staged payload input: $Source"
-    $target = Join-Path $package ($PackagePath -replace '/', '\')
+    $target = Join-Path $package ($PackagePath -replace '/', $sep)
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
     Copy-Item -LiteralPath $Source -Destination $target -Force
     $relativeSource = (Resolve-Path -LiteralPath $Source).Path.Substring($root.Length).TrimStart('\', '/')
@@ -187,12 +188,12 @@ New-Item -ItemType Directory -Force -Path $stageJni | Out-Null
 Copy-Tree $runtimeAssets $stageAssets
 
 foreach ($native in $runtimeManifest.nativeLibraries) {
-    $sourceRelative = $native.path -replace '/', '\'
+    $sourceRelative = $native.path -replace '/', $sep
     $builtPath = Join-Path $runtimeJni $sourceRelative
     Assert-True (Test-Path -LiteralPath $builtPath -PathType Leaf) "Runtime manifest native output is missing: $($native.path)"
     Assert-True ((Get-Sha256 $builtPath) -ceq $native.sha256) "Runtime manifest native hash mismatch: $($native.path)"
     if ($native.path.Contains('/')) {
-        $destination = Join-Path $stageAssets ("lib/" + ($native.path -replace '/', '\'))
+        $destination = Join-Path $stageAssets (Join-Path 'lib' $sourceRelative)
     }
     else {
         $destination = Join-Path $stageJni $sourceRelative
@@ -240,10 +241,10 @@ foreach ($hash in (Get-ChildItem -LiteralPath @($stageJni, $stageAssets) -Recurs
     $runtimeHashes[$hash.Path] = $hash.Hash.ToLowerInvariant()
 }
 foreach ($native in $runtimeManifest.nativeLibraries) {
-    $sourceRelative = $native.path -replace '/', '\'
+    $sourceRelative = $native.path -replace '/', $sep
     $builtPath = Join-Path $runtimeJni $sourceRelative
     if ($native.path.Contains('/')) {
-        $destination = Join-Path $stageAssets ("lib/" + $sourceRelative)
+        $destination = Join-Path $stageAssets (Join-Path 'lib' $sourceRelative)
         $apkPath = 'assets/python-runtime.zip'
         $archivePath = 'lib/' + $native.path
         $componentName = 'CPython native extension modules'
