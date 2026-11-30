@@ -1,46 +1,67 @@
 # Zownload
 
-Zownload is an in-progress local media downloader built with Tauri, React, and Rust. The application is not ready for a public release.
+Zownload is a local, zero-telemetry MP3 and MP4 downloader built with **Tauri 2**, **React**, **TypeScript**, and **Rust**, powered by bundled **yt-dlp**, **FFmpeg**, and **QuickJS**. Paste a video or playlist URL, pick MP3 or MP4, and download in one click with no terminal or extra dependencies.
 
-**Android builds are experimental and are not distributed.**
+**Supported v1 platforms:** **Windows x64**, **Linux x64**, and **Android (`arm64-v8a`)**.
 
-## Windows installation
+**Deferred / excluded:** **macOS** is deferred post-v1 (no Mac testing hardware available for v1 validation); **iOS** is excluded.
 
-When a Windows release is available, download it from [GitHub Releases](https://github.com/zahidzta/zownload_application/releases). Most users should choose the NSIS `*-setup.exe`; managed environments may use the WiX `.msi`. These installers are unsigned, so if Windows SmartScreen warns, choose **More info** and then **Run anyway** if you trust the download.
+**Official distribution:** Zownload is distributed exclusively through [GitHub Releases](https://github.com/zahidzta/zownload_application/releases) (`app-v<version>`).
 
-The installer uses Microsoft's WebView2 bootstrapper. If the WebView2 Runtime is not already present, an Internet connection is required during installation so the bootstrapper can download it.
+![Zownload desktop interface](docs/design/desktop/main-input.png)
 
-## Linux x86_64 installation
+## Supported platforms and installation
 
-When a Linux release is available, choose one of its two packages from [GitHub Releases](https://github.com/zahidzta/zownload_application/releases):
+### Windows x64 (Windows 10 1803+ / Windows 11)
 
-- **AppImage (portable):** Download `Zownload_<version>_amd64.AppImage`. In the file manager, open **Properties → Permissions**, allow the file to run as a program, then double-click it. If your distribution reports that `libfuse.so.2` is missing, install its FUSE 2 compatibility package (`libfuse2t64` on Ubuntu 24.04) through the distribution's package manager and open the AppImage again.
-- **Debian package (Ubuntu/Debian):** Download `Zownload_<version>_amd64.deb`, double-click it, and install it through the graphical software installer. Approve the administrator prompt when asked.
+Download one installer from [GitHub Releases](https://github.com/zahidzta/zownload_application/releases):
 
-For a later app release, the AppImage uses Zownload's in-app updater. A `.deb` installation instead shows a link to the matching new `.deb`; download it and install it through the graphical installer, approving its administrator prompt. The unpublished 0.0.1 draft has no earlier version, so an actual upgrade has not yet been verified.
+- **`Zownload_<version>_x64-setup.exe`** (NSIS installer — recommended for most users).
+- **`Zownload_<version>_x64_en-US.msi`** (WiX installer — for managed/enterprise deployments).
 
-## macOS installation
+Notes and warnings:
 
-Choose the DMG for your Mac: `Zownload_<version>_aarch64.dmg` is for Apple Silicon and `Zownload_<version>_x86_64.dmg` is for Intel. Open the DMG and drag Zownload to Applications. The app is not Apple-signed or notarized. After trying to open it, go to **Apple menu → System Settings → Privacy & Security**, then choose **Open Anyway** for Zownload and confirm the prompt. Recent macOS versions do not allow bypassing this warning with right-click → Open.
+- **Windows SmartScreen:** Release installers are unsigned. If Microsoft Defender SmartScreen warns, choose **More info** → **Run anyway** if you verified the download comes from the official GitHub Releases page.
+- **WebView2 Runtime:** If Microsoft Edge WebView2 Runtime is not already installed on your PC, the installer uses Microsoft's bootstrapper to fetch it, so an Internet connection is required during that step.
+- **App updates:** Both `.exe` and `.msi` builds check GitHub Releases and verify updates via Zownload's signed in-app updater (`latest.json` + Minisign `.sig`).
 
-Tauri's updater uses a separate signed `.app.tar.gz` archive. The DMG is for installation; the updater archive and its `.sig` file are not manual installers.
+### Linux x64 (Ubuntu 24.04 LTS baseline; tested on Debian 13.7 and Fedora 45)
 
-## Android installation
+Download one package from [GitHub Releases](https://github.com/zahidzta/zownload_application/releases):
 
-Android builds remain local until the [5A-06 package provenance review](docs/gates/evidence/5a/5a-06-package-provenance.md) distribution blocker is explicitly closed. When an Android release is published on [GitHub Releases](https://github.com/zahidzta/zownload_application/releases):
+- **`Zownload_<version>_amd64.AppImage`** (portable, recommended):
+  1. In your file manager, open **Properties → Permissions** and allow executing the file as a program (or run `chmod +x Zownload_<version>_amd64.AppImage`), then launch it.
+  2. **FUSE 2 requirement:** Some distributions (including Ubuntu 22.04+ / 24.04) do not preinstall `libfuse.so.2`. If the AppImage refuses to start because `libfuse.so.2` is missing, install your distribution's FUSE 2 package (for example `libfuse2t64` on Ubuntu 24.04 / Debian 13, or `fuse-libs` on Fedora) and launch it again.
+  3. **App updates:** AppImage installations update in-app via signed Minisign `.sig` verification.
+- **`Zownload_<version>_amd64.deb`** (Debian / Ubuntu):
+  1. Double-click the `.deb` in your graphical software center (or install with `sudo apt install ./Zownload_<version>_amd64.deb`) and approve the administrator prompt.
+  2. **App updates:** When a newer release is published, Zownload notifies you with a direct download link to the matching `.deb` package; download and install it with administrator approval.
 
-- Download the single `Zownload_<version>_arm64-v8a.apk` asset in the browser (`arm64-v8a` Android 10 / API 29+ only; non-ARM64 devices are unsupported in v1, and no `.aab` or app-store package is distributed).
-- Allow **Install unknown apps** once for your browser or file manager when Android prompts.
-- If Google Play Protect warns that the app is unrecognized, choose **More details** → **Install anyway** if you trust the download.
-- In Settings, Zownload checks GitHub Releases at most once per 24 hours and shows **Download new APK** (**Descargar nuevo APK**) when a newer stable release is available, opening the verified `https://` APK link in your browser (there is no silent background self-install).
-- **Same-keystore requirement:** All release APKs must be signed with the same keystore (`SHA-256: b2260319c0cad655bc1e13646005569966ba28ef307c685182fecdd85ab1d86b`); installing an APK signed with a different key fails in-place updates. Keep an offline backup of the release keystore outside the repository.
+### Android (`arm64-v8a`, Android 10 / API 29+ required)
 
-## Legal notice
+Download the single **`Zownload_<version>_arm64-v8a.apk`** from [GitHub Releases](https://github.com/zahidzta/zownload_application/releases) in your mobile browser:
 
-Respect copyright and each website's terms of service when downloading media.
+- **Architecture & OS requirement:** Only `arm64-v8a` devices running **Android 10 (API 29) or newer** are supported in v1 (required for zero-permission MediaStore public `Downloads` output and Storage Access Framework custom folders). Non-ARM64 devices and `.aab` / Play Store bundles are not distributed.
+- **Install unknown apps:** Enable **Install unknown apps** once for your browser or file manager when Android prompts.
+- **Google Play Protect warning:** Because the APK is distributed outside Google Play, Play Protect may show an unrecognized-app warning; choose **More details** → **Install anyway** if you trust the official GitHub Release.
+- **Same-keystore upgrade rule:** All official release APKs are signed with the same release certificate (`SHA-256: b2260319c0cad655bc1e13646005569966ba28ef307c685182fecdd85ab1d86b`). In-place updates fail if you mix builds signed with a different key.
+- **App updates:** In Settings (and at most once every 24 hours), Zownload checks GitHub Releases and shows **Download new APK** (**Descargar nuevo APK**) when a newer stable release is available, opening the verified `https://` APK link in your browser.
 
-## Licence
+### macOS (deferred post-v1)
 
-Zownload source from this change onward is licensed under **GPL-3.0-or-later**. See [LICENSE](LICENSE) for the unmodified GPLv3 text and [third-party notices](docs/THIRD-PARTY-NOTICES.md) for dependencies and engine components, which retain their own licences.
+macOS builds (`.dmg` / `.app.tar.gz`) are **deferred post-v1** because no Mac testing hardware is currently available to validate installation and updates. Dormant macOS build scripts remain in the repository for future work.
 
-Copies of the repository's earlier MIT-licensed history remain available under the MIT terms to people who received those versions. This change does not revoke those grants.
+## Privacy and legal notice
+
+- **Zero telemetry:** Zownload sends zero analytics, crash reports, or usage telemetry. Your download history, settings, queue database, and redacted diagnostic logs stay locally on your device.
+- **Copyright and terms of service:** Respect copyright law and each website's terms of service when downloading media. Users are responsible for ensuring their downloads comply with applicable laws and site terms.
+
+## License, third-party notices, and compliance releases
+
+- **License:** Zownload source code (from task `0C-01B` onward) is licensed under **GPL-3.0-or-later**; see [LICENSE](LICENSE). Earlier MIT-licensed commits remain under MIT for recipients of those versions.
+- **Third-party notices and build recipes:** See [docs/THIRD-PARTY-NOTICES.md](docs/THIRD-PARTY-NOTICES.md), [docs/engine-sources.md](docs/engine-sources.md), and [docs/engine-builds.md](docs/engine-builds.md) for bundled components (`yt-dlp`, `yt-dlp-ejs`, `FFmpeg`, `LAME`, `zlib`, `QuickJS`, `CPython`), transitive dependency audits (`npm`, `Cargo`, `Android`), and Microsoft runtime notes.
+- **Dedicated compliance releases:** Every app release `app-v<version>` keeps strictly to the 10 v1 app assets and links to a matching compliance release **`compliance-v<version>`** on [GitHub Releases](https://github.com/zahidzta/zownload_application/releases) containing verbatim notices, build/relinking recipes, corresponding source archives, and `SHA256SUMS.txt`.
+
+## Support and troubleshooting
+
+For local log file paths, redaction details, and platform troubleshooting, see [docs/SUPPORT.md](docs/SUPPORT.md).

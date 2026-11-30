@@ -226,6 +226,60 @@ elseif ($Case -eq 'compliance') {
     Assert-GitDiffClean
     Write-Output 'PASS: Gate 6B compliance verification succeeded.'
 }
+elseif ($Case -eq 'docs') {
+    $readmePath = Join-Path $root 'README.md'
+    $supportPath = Join-Path $root 'docs\SUPPORT.md'
+    $evidencePath = Join-Path $root 'docs\gates\evidence\6b\6b-05-docs-support.md'
+
+    $readmeText = Get-Content -LiteralPath $readmePath -Raw -Encoding UTF8
+    $supportText = Get-Content -LiteralPath $supportPath -Raw -Encoding UTF8
+
+    foreach ($stale in @(
+        'not ready for a public release',
+        'Android builds are experimental',
+        'unpublished 0\.0\.1 draft',
+        '5A-06'
+    )) {
+        Assert-True ($readmeText -notmatch $stale) "README.md contains stale text matching: $stale"
+    }
+
+    foreach ($required in @(
+        'SmartScreen',
+        'WebView2',
+        'libfuse2',
+        '\.deb',
+        'arm64-v8a',
+        'Install unknown apps',
+        'Play Protect',
+        'b2260319c0cad655bc1e13646005569966ba28ef307c685182fecdd85ab1d86b',
+        'deferred post-v1',
+        'copyright',
+        'terms of service',
+        'GPL-3\.0-or-later',
+        'docs/THIRD-PARTY-NOTICES\.md',
+        'docs/SUPPORT\.md',
+        'compliance-v'
+    )) {
+        Assert-True ($readmeText -match $required) "README.md is missing required Section 8.6 / legal / compliance detail: $required"
+    }
+
+    foreach ($supportReq in @(
+        'zero telemetry',
+        '3 files',
+        '2 MiB',
+        'zownload\.log',
+        '%LOCALAPPDATA%\\com\.zownload\.app\\logs\\zownload\.log',
+        '\$XDG_DATA_HOME/com\.zownload\.app/logs/zownload\.log',
+        '/data/user/0/com\.zownload\.app/logs/zownload\.log',
+        'b2260319c0cad655bc1e13646005569966ba28ef307c685182fecdd85ab1d86b'
+    )) {
+        Assert-True ($supportText -match $supportReq) "docs/SUPPORT.md is missing required diagnostics/path detail: $supportReq"
+    }
+
+    Assert-MarkdownLinks -Files @($readmePath, $supportPath, $evidencePath)
+    Assert-GitDiffClean
+    Write-Output 'PASS: Gate 6B docs verification succeeded.'
+}
 else {
     throw "Verification case '$Case' is not implemented yet in scripts/gate-6b/verify.ps1."
 }
