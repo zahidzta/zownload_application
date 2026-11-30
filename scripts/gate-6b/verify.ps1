@@ -74,7 +74,7 @@ for raw_path in sys.argv[1:]:
     $tmpPy = Join-Path ([System.IO.Path]::GetTempPath()) ("zownload-yaml-check-" + [guid]::NewGuid().ToString('N') + '.py')
     try {
         [System.IO.File]::WriteAllText($tmpPy, $code, [System.Text.Encoding]::UTF8)
-        & $PythonExe $tmpPy @WorkflowPaths
+        & $PythonExe -B $tmpPy @WorkflowPaths
         Assert-True ($LASTEXITCODE -eq 0) 'Workflow YAML validation failed.'
     }
     finally {
@@ -98,7 +98,7 @@ function Assert-GitDiffClean {
 $pythonExe = Resolve-PythonCommand
 
 if ($Case -eq 'scope-macos-defer') {
-    & $pythonExe (Join-Path $root 'scripts\gate-5c\test-release-android.py')
+    & $pythonExe -B (Join-Path $root 'scripts\gate-5c\test-release-android.py')
     Assert-True ($LASTEXITCODE -eq 0) 'test-release-android.py failed.'
 
     $projectLines = @(Get-Content -LiteralPath (Join-Path $root 'PROJECT.md') -Encoding UTF8)
@@ -143,9 +143,9 @@ if ($Case -eq 'scope-macos-defer') {
     Write-Output 'PASS: Gate 6B scope-macos-defer verification succeeded.'
 }
 elseif ($Case -eq 'release-ci') {
-    & $pythonExe (Join-Path $root 'scripts\gate-6b\test-verify-release.py')
+    & $pythonExe -B (Join-Path $root 'scripts\gate-6b\test-verify-release.py')
     Assert-True ($LASTEXITCODE -eq 0) 'test-verify-release.py failed.'
-    & $pythonExe (Join-Path $root 'scripts\gate-5c\test-release-android.py')
+    & $pythonExe -B (Join-Path $root 'scripts\gate-5c\test-release-android.py')
     Assert-True ($LASTEXITCODE -eq 0) 'test-release-android.py failed.'
 
     $androidWf = Join-Path $root '.github\workflows\android-release.yml'
@@ -187,6 +187,44 @@ elseif ($Case -eq 'release-ci') {
     )
     Assert-GitDiffClean
     Write-Output 'PASS: Gate 6B release-ci verification succeeded.'
+}
+elseif ($Case -eq 'compliance') {
+    $builder = Join-Path $root 'scripts\gate-6b\build-compliance-bundle.py'
+    $tester = Join-Path $root 'scripts\gate-6b\test-compliance-bundle.py'
+    & $pythonExe -B $tester
+    Assert-True ($LASTEXITCODE -eq 0) 'test-compliance-bundle.py failed.'
+    & $pythonExe -B $builder audit-licenses --repo-root $root
+    Assert-True ($LASTEXITCODE -eq 0) 'build-compliance-bundle.py audit-licenses failed.'
+
+    $smokeDir = Join-Path $root 'work\gate-6b\v3-smoke'
+    if (Test-Path -LiteralPath $smokeDir) { Remove-Item -LiteralPath $smokeDir -Recurse -Force }
+    & $pythonExe -B $builder build --repo-root $root --version '0.0.5' --output-dir $smokeDir
+    Assert-True ($LASTEXITCODE -eq 0) 'build-compliance-bundle.py build smoke failed.'
+    & $pythonExe -B $builder verify --dir $smokeDir
+    Assert-True ($LASTEXITCODE -eq 0) 'build-compliance-bundle.py verify smoke failed.'
+
+    $noticesPath = Join-Path $root 'docs\THIRD-PARTY-NOTICES.md'
+    $noticesText = Get-Content -LiteralPath $noticesPath -Raw -Encoding UTF8
+    Assert-True ($noticesText -notmatch 'Gate 0B redistribution plan|remain Gate 0C work|The unpublished draft is not a public compliance release|Before an Android package is assembled, Gate 5A-06 must record|Owner review is still required before any Android APK/build is shared') `
+        'docs/THIRD-PARTY-NOTICES.md still contains stale draft/blocker wording.'
+    Assert-True ($noticesText.Contains('Meriyah ISC') -and $noticesText.Contains('Astring MIT')) 'Meriyah ISC / Astring MIT notices missing from docs/THIRD-PARTY-NOTICES.md.'
+    Assert-True ($noticesText.Contains('Android arm64/API 24') -and $noticesText.Contains('QuickJS 2026-06-04')) 'Android QuickJS notice wording missing from docs/THIRD-PARTY-NOTICES.md.'
+    foreach ($comp in @(
+        'CPython', 'bzip2', 'libffi', 'OpenSSL', 'SQLite', 'xz', 'zstd',
+        'Brotli', 'certifi', 'charset-normalizer', 'idna', 'mutagen',
+        'pycryptodomex', 'requests', 'urllib3', 'websockets',
+        'yt-dlp', 'yt-dlp-ejs', 'QuickJS', 'FFmpeg', 'LAME', 'zlib'
+    )) {
+        Assert-True ($noticesText.IndexOf($comp, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) `
+            "docs/THIRD-PARTY-NOTICES.md is missing Android engine component: $comp"
+    }
+
+    Assert-MarkdownLinks -Files @(
+        $noticesPath,
+        (Join-Path $root 'docs\gates\evidence\6b\6b-04-legal-compliance.md')
+    )
+    Assert-GitDiffClean
+    Write-Output 'PASS: Gate 6B compliance verification succeeded.'
 }
 else {
     throw "Verification case '$Case' is not implemented yet in scripts/gate-6b/verify.ps1."
