@@ -38,14 +38,25 @@ def asset_for_url(url, release):
     match = re.fullmatch(
         rf"https://api\.github\.com/repos/{REPOSITORY}/releases/assets/(\d+)", url
     )
-    require(match is not None, f"unexpected updater URL: {url}")
-    matches = [asset for asset in release["assets"] if str(asset["id"]) == match[1]]
-    require(len(matches) == 1, f"updater asset ID is absent from draft: {match[1]}")
-    return matches[0]["name"]
+    if match is not None:
+        matches = [asset for asset in release["assets"] if str(asset["id"]) == match[1]]
+        require(len(matches) == 1, f"updater asset ID is absent from draft: {match[1]}")
+        return matches[0]["name"]
+
+    dl_prefix = f"https://github.com/{REPOSITORY}/releases/download/"
+    if url.startswith(dl_prefix):
+        parts = url[len(dl_prefix):].split("/")
+        if len(parts) == 2 and parts[0] == release["tag_name"]:
+            matches = [asset for asset in release["assets"] if asset["name"] == parts[1]]
+            require(len(matches) == 1, f"updater download asset is absent from release: {parts[1]}")
+            return matches[0]["name"]
+
+    raise ValueError(f"unexpected updater URL: {url}")
 
 
 def check_release(release, version, linux_names=()):
-    require(release["draft"] is True, "release must remain a draft")
+    require(bool(release.get("draft")) or bool(release.get("prerelease")),
+            "release must be a draft or prerelease")
     require(release["tag_name"] == f"app-v{version}", "draft tag differs from app version")
     names = set(asset_map(release))
     windows = {
@@ -209,9 +220,14 @@ def main():
     check_windows(baseline, release, version, arguments.windows_signatures)
     appimage = packages["appimage"]
     appimage_asset = asset_map(release)[appimage.name]
+    appimage_url = (
+        f"https://api.github.com/repos/{REPOSITORY}/releases/assets/{appimage_asset['id']}"
+        if release.get("draft")
+        else appimage_asset["browser_download_url"]
+    )
     entry = {
         "signature": Path(f"{appimage}.sig").read_text(encoding="utf-8").strip(),
-        "url": f"https://api.github.com/repos/{REPOSITORY}/releases/assets/{appimage_asset['id']}",
+        "url": appimage_url,
     }
     if arguments.stage == "assemble":
         require(arguments.output, "output path is required")

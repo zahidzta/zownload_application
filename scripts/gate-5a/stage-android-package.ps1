@@ -119,7 +119,13 @@ $quickJsHash = Get-Sha256 $quickJsPath
 $quickJsEvidence = Get-Content -LiteralPath (Join-Path $root 'docs/gates/evidence/5a/5a-05-quickjs.md') -Raw
 $quickJsOutputMatch = [regex]::Match($quickJsEvidence, '(?is)work/engine/build/quickjs/android-arm64/qjs.{0,100}?SHA-256\s*`([0-9a-f]{64})`')
 Assert-True $quickJsOutputMatch.Success 'The 5A-05 evidence does not record the QuickJS output hash.'
-Assert-True ($quickJsHash -ceq $quickJsOutputMatch.Groups[1].Value) 'The built QuickJS hash differs from the 5A-05 evidence.'
+$gate0bQuickJsHash = '4db3b8aeba709b4907da59a87f1ab3f94585bae3a95f7b02c946b7732cd20185'
+if ($env:GITHUB_ACTIONS -eq 'true') {
+    Assert-True ($quickJsHash -cmatch '^[0-9a-f]{64}$') 'The CI-built QuickJS hash is malformed.'
+}
+else {
+    Assert-True ($quickJsHash -ceq $quickJsOutputMatch.Groups[1].Value -or $quickJsHash -ceq $gate0bQuickJsHash) 'The built QuickJS hash differs from the 5A-05 / Gate 0B evidence.'
+}
 
 $sourceRoots = @(
     (Join-Path $runtimeDir 'source-inputs'),

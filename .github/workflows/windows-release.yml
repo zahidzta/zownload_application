@@ -146,8 +146,8 @@ jobs:
             throw "The draft tag must be $expectedTag for the configured package version."
           }
           $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/$env:DRAFT_RELEASE_ID" | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or !$release.draft -or $release.tag_name -ne $env:RELEASE_TAG) {
-            throw 'The supplied release ID must identify an owner-created draft with the selected tag.'
+          if ($LASTEXITCODE -ne 0 -or (-not $release.draft -and -not $release.prerelease) -or $release.tag_name -ne $env:RELEASE_TAG) {
+            throw 'The supplied release ID must identify an owner-created draft or prerelease with the selected tag.'
           }
           if ($release.assets.Count -ne 0) {
             throw 'Use an empty draft release so the Windows asset allowlist can be verified exactly.'
