@@ -5,7 +5,7 @@
 
 ## Status
 
-**Ready for owner review (pending explicit owner acceptance before Gate 6B).** All implementation and verification tasks (`6A-01` through `6A-07`) passed locally on `task-6a-02-04` (merged via PR `#162`) and `task-6a-05-07`. Do not begin Gate 6B until the owner explicitly accepts this checkpoint.
+**Accepted by owner on 2026-11-29.** All implementation and verification tasks (`6A-01` through `6A-07`) passed locally on `task-6a-02-04` (merged via PR `#162`) and `task-6a-05-07` (merged via PR `#163`). On 2026-11-29, the owner explicitly accepted this checkpoint, approved the [Gate 6B plan](../../gate-6b.md), and decided to defer macOS out of v1 (leaving Windows x64, Linux x64, and Android `arm64-v8a` as the v1 targets).
 
 ## Verification summary (`V0`–`V6`)
 
