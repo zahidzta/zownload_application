@@ -98,10 +98,12 @@ jobs:
           import re
 
           tauri_ver = json.loads(Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["version"]
-          props = Path("src-tauri/gen/android/app/tauri.properties").read_text(encoding="utf-8")
-          m = re.search(r"(?m)^tauri\.android\.versionName=(.+)$", props)
-          if not m or m.group(1).strip() != tauri_ver:
-              raise SystemExit("tauri.properties versionName differs from tauri.conf.json version")
+          props_path = Path("src-tauri/gen/android/app/tauri.properties")
+          if props_path.is_file():
+              props = props_path.read_text(encoding="utf-8")
+              m = re.search(r"(?m)^tauri\.android\.versionName=(.+)$", props)
+              if not m or m.group(1).strip() != tauri_ver:
+                  raise SystemExit("tauri.properties versionName differs from tauri.conf.json version")
           print(tauri_ver)
           PY
           )"
@@ -212,6 +214,16 @@ jobs:
           export ZOWNLOAD_ANDROID_KEYSTORE_PATH="$KEYSTORE_FILE"
 
           npm run android:release
+
+          python3 - "$APP_VERSION" <<'PY'
+          from pathlib import Path
+          import re, sys
+
+          props = Path("src-tauri/gen/android/app/tauri.properties").read_text(encoding="utf-8")
+          m = re.search(r"(?m)^tauri\.android\.versionName=(.+)$", props)
+          if not m or m.group(1).strip() != sys.argv[1]:
+              raise SystemExit("Generated tauri.properties versionName differs from APP_VERSION")
+          PY
 
           if find src-tauri/gen/android/app/build/outputs -name '*.aab' | grep -q .; then
             echo "::error::Disallowed AAB output was generated."
