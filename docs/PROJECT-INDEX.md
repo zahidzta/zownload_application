@@ -5,14 +5,14 @@ Ranges are inclusive and refer to the current 827-line `PROJECT.md`. Read the ra
 ## Essentials (15 lines)
 
 1. Objective: paste a URL to download MP3 or MP4 from yt-dlp-supported sites; a playlist URL downloads the whole playlist (`35`).
-2. Targets: Windows, macOS, Linux, Android; iOS excluded (`37`).
+2. Targets: Windows, Linux, Android (macOS deferred post-v1; iOS excluded) (`37`).
 3. Stack: Tauri 2, React, TypeScript, Vite, Rust (`363-369`).
 4. UI stack: Tailwind CSS only, handcrafted components, Zustand; no Next.js or shadcn/ui (`365-367,470-471`).
 5. Engine: yt-dlp, LGPL-compatible ffmpeg, upstream QuickJS 2026-06-04 (`368,370,388`).
 6. Android engine is local through a Kotlin Tauri plugin; no server (`42,372-374`).
 7. One monorepo with shared code and contract files (`41,383`).
 8. Distribution is through GitHub Releases only; no app stores (`43,61-62`).
-9. Development order is Windows, Linux/macOS, Android, with an early Android feasibility spike (`44,384`).
+9. Development order is Windows, Linux, Android (macOS deferred post-v1), with an early Android feasibility spike (`44,384,385`).
 10. One user install artifact must need no terminal or extra dependency download (`200`).
 11. v1 is MP3/MP4, sequential playlists, optional ZIP, queue, history, metadata, two UI languages (`52-59`).
 12. Desktop executes engine copies in app data without visible Windows console windows; Android saves to MediaStore Downloads (`184,349`).
@@ -86,9 +86,9 @@ Ranges are inclusive and refer to the current 827-line `PROJECT.md`. Read the ra
 | A. Stage 3A | 776 | Sequential playlist processing. |
 | A. Stage 3B | 777 | ZIP and filesystem resilience. |
 | A. Stage 3C | 778 | Windows installer/update release. |
-| A. Phase 4 overview | 780-785 | Linux and macOS ports. |
+| A. Phase 4 overview | 780-785 | Linux port (macOS deferred post-v1). |
 | A. Stage 4A | 784 | Linux runtime, AppImage and deb. |
-| A. Stage 4B | 785 | macOS architectures, DMGs and updater. |
+| A. Stage 4B | 785 | macOS deferred post-v1 (dormant code/workflow retained). |
 | A. Phase 5 overview | 787-793 | Production Android. |
 | A. Stage 5A | 791 | Kotlin/Rust engine adapter. |
 | A. Stage 5B | 792 | MediaStore output and lifecycle. |

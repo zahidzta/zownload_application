@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 zahidzta
+
+param(
+    [Parameter(Mandatory = $true)]
+    [ValidateSet('scope-macos-defer', 'release-ci', 'compliance', 'docs', 'rehearsal', 'install-matrix', 'checkpoint')]
+    [string]$Case
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+
+function Assert-True {
+    param([bool]$Condition, [string]$Message)
+    if (-not $Condition) { throw $Message }
+}
+
+function Resolve-PythonCommand {
+    foreach ($candidate in @('python3', 'python')) {
+        $cmd = Get-Command $candidate -ErrorAction SilentlyContinue
+        if ($null -eq $cmd) { continue }
+        $prev = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        & $cmd.Source --version *> $null
+        $code = $LASTEXITCODE
+        $ErrorActionPreference = $prev
+        if ($code -eq 0) {
+            return $cmd.Source
+        }
+    }
+    throw 'A working python3/python executable is required.'
+}
+
+function Assert-MarkdownLinks {
+    param([string[]]$Files)
+    foreach ($mdFile in $Files) {
+        Assert-True (Test-Path -LiteralPath $mdFile -PathType Leaf) "Missing Markdown doc: $mdFile"
+        $dir = Split-Path -Parent $mdFile
+        $raw = Get-Content -LiteralPath $mdFile -Raw -Encoding UTF8
+        foreach ($match in [regex]::Matches($raw, '!?\[[^\]]*\]\(([^)]+)\)')) {
+            $target = $match.Groups[1].Value.Trim()
+            if ($target -match '^(https?://|mailto:|#)') { continue }
+            $rel = ($target -split '#', 2)[0].Trim()
+            if ([string]::IsNullOrWhiteSpace($rel)) { continue }
+            $resolved = Join-Path $dir ($rel -replace '/', [IO.Path]::DirectorySeparatorChar)
+            Assert-True (Test-Path -LiteralPath $resolved) "Broken Markdown link in ${mdFile}: $target"
+        }
+    }
+}
+
+function Assert-WorkflowYaml {
+    param([string]$PythonExe, [string[]]$WorkflowPaths)
+    $code = @'
+import sys
+from pathlib import Path
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
+
+for raw_path in sys.argv[1:]:
+    p = Path(raw_path)
+    text = p.read_text(encoding='utf-8')
+    if chr(9) in text:
+        raise SystemExit(f'Tab indentation found in YAML: {p}')
+    if yaml is not None:
+        data = yaml.safe_load(text)
+        if not isinstance(data, dict) or 'jobs' not in data:
+            raise SystemExit(f'Unexpected workflow YAML structure: {p}')
+'@
+    $tmpPy = Join-Path ([System.IO.Path]::GetTempPath()) ("zownload-yaml-check-" + [guid]::NewGuid().ToString('N') + '.py')
+    try {
+        [System.IO.File]::WriteAllText($tmpPy, $code, [System.Text.Encoding]::UTF8)
+        & $PythonExe $tmpPy @WorkflowPaths
+        Assert-True ($LASTEXITCODE -eq 0) 'Workflow YAML validation failed.'
+    }
+    finally {
+        if (Test-Path -LiteralPath $tmpPy) { Remove-Item -LiteralPath $tmpPy -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Assert-GitDiffClean {
+    Push-Location $root
+    try {
+        & git diff --check
+        Assert-True ($LASTEXITCODE -eq 0) "git diff --check failed with exit code $LASTEXITCODE."
+        & git diff --cached --check
+        Assert-True ($LASTEXITCODE -eq 0) "git diff --cached --check failed with exit code $LASTEXITCODE."
+    }
+    finally {
+        Pop-Location
+    }
+}
+
+$pythonExe = Resolve-PythonCommand
+
+if ($Case -eq 'scope-macos-defer') {
+    & $pythonExe (Join-Path $root 'scripts\gate-5c\test-release-android.py')
+    Assert-True ($LASTEXITCODE -eq 0) 'test-release-android.py failed.'
+
+    $projectLines = @(Get-Content -LiteralPath (Join-Path $root 'PROJECT.md') -Encoding UTF8)
+    $projectText = $projectLines -join "`n"
+    $indexText = Get-Content -LiteralPath (Join-Path $root 'docs\PROJECT-INDEX.md') -Raw -Encoding UTF8
+
+    Assert-True ($indexText -match "current $($projectLines.Count)-line ``PROJECT\.md``") `
+        "docs/PROJECT-INDEX.md line count does not match PROJECT.md ($($projectLines.Count) lines)."
+    Assert-True ($projectLines[95] -eq '## 5. Functional requirements') 'PROJECT.md line 96 heading shifted.'
+    Assert-True ($projectLines[195] -eq '## 6. Non-functional requirements') 'PROJECT.md line 196 heading shifted.'
+    Assert-True ($projectLines[358] -eq '## 11. Technical decisions made') 'PROJECT.md line 359 heading shifted.'
+    Assert-True ($projectLines[645] -eq '## 19. Acceptance criteria') 'PROJECT.md line 646 heading shifted.'
+    Assert-True ($projectLines[693] -eq '## 20. Open questions and pending decisions') 'PROJECT.md line 694 heading shifted.'
+    Assert-True ($projectText -match 'API 29\+ required for MediaStore public Downloads \+ SAF folder output') `
+        'PROJECT.md NFR-09 MediaStore/SAF string must stay intact.'
+
+    Assert-True ($projectText -match 'macOS deferred post-v1') 'PROJECT.md must record macOS post-v1 deferral.'
+    Assert-True ($projectText -match '\[DEFERRED POST-V1\]') 'PROJECT.md Section 8.6 must mark macOS [DEFERRED POST-V1].'
+    Assert-True ($projectText -match '10 exact assets') 'PROJECT.md Section 8.6 must specify the 10 exact v1 assets.'
+    Assert-True ($projectText -match 'AC-23: CI builds exactly the 10 v1 assets') 'PROJECT.md AC-23 must enforce the 10-asset v1 allowlist.'
+    Assert-True ($indexText -match 'macOS deferred post-v1') 'docs/PROJECT-INDEX.md must record macOS post-v1 deferral.'
+
+    $macosWf = Join-Path $root '.github\workflows\macos-release.yml'
+    Assert-True (Test-Path -LiteralPath $macosWf -PathType Leaf) 'Dormant .github/workflows/macos-release.yml must remain intact.'
+    $macosWfText = Get-Content -LiteralPath $macosWf -Raw -Encoding UTF8
+    Assert-True ($macosWfText -match 'pull_request:' -and $macosWfText -match 'workflow_dispatch:') 'macos-release.yml trigger posture changed unexpectedly.'
+    Assert-True ($macosWfText -notmatch '(?m)^\s*(push|release):') 'macos-release.yml must remain dormant (no automatic push/release trigger).'
+
+    Assert-WorkflowYaml -PythonExe $pythonExe -WorkflowPaths @(
+        (Join-Path $root '.github\workflows\android-release.yml'),
+        (Join-Path $root '.github\workflows\windows-release.yml'),
+        $macosWf
+    )
+
+    Assert-MarkdownLinks -Files @(
+        (Join-Path $root 'PROJECT.md'),
+        (Join-Path $root 'docs\PROJECT-INDEX.md'),
+        (Join-Path $root 'docs\gates\evidence\6b\6b-02-scope-macos-defer.md')
+    )
+
+    Assert-GitDiffClean
+    Write-Output 'PASS: Gate 6B scope-macos-defer verification succeeded.'
+}
+else {
+    throw "Verification case '$Case' is not implemented yet in scripts/gate-6b/verify.ps1."
+}
