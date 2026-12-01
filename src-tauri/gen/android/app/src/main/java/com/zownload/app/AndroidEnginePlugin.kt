@@ -21,6 +21,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 @InvokeArg
@@ -150,16 +151,36 @@ class AndroidEnginePlugin(private val activity: Activity) : Plugin(activity) {
     private val adapter: AndroidEngineAdapter
         get() = getOrCreateAdapter(appContext)
 
+    init {
+        warmUpAsync(appContext)
+    }
+
     companion object {
         private val lifecycleChannel = AtomicReference<Channel?>(null)
         private val activeAdapter = AtomicReference<AndroidEngineAdapter?>(null)
         private val adapterLock = Any()
+        private val warmupStarted = AtomicBoolean(false)
 
         private fun getOrCreateAdapter(context: Context): AndroidEngineAdapter {
             activeAdapter.get()?.let { return it }
             synchronized(adapterLock) {
                 activeAdapter.get()?.let { return it }
                 return AndroidEngineAdapter(context.applicationContext).also { activeAdapter.set(it) }
+            }
+        }
+
+        internal fun warmUpAsync(context: Context) {
+            if (!warmupStarted.compareAndSet(false, true)) return
+            val appContext = context.applicationContext
+            Thread({
+                try {
+                    getOrCreateAdapter(appContext)
+                } catch (error: Exception) {
+                    Log.w("ZownloadEngine", "Background Python warm-up deferred: ${error.message}")
+                }
+            }, "zownload-engine-warmup").apply {
+                isDaemon = true
+                start()
             }
         }
 

@@ -89,12 +89,12 @@ Java_com_zownload_app_NativePythonBridge_run(JNIEnv *env, jclass type,
 
     pthread_mutex_lock(&python_mutex);
     int status = load_python(library, home);
+    pthread_mutex_unlock(&python_mutex);
     if (status == 0) {
         int gil = python_api.gil_ensure();
         status = python_api.run_string(code, NULL);
         python_api.gil_release(gil);
     }
-    pthread_mutex_unlock(&python_mutex);
 
     (*env)->ReleaseStringUTFChars(env, library_path, library);
     (*env)->ReleaseStringUTFChars(env, python_home, home);

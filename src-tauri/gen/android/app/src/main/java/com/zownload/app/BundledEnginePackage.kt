@@ -50,6 +50,7 @@ internal class BundledEnginePackage(private val context: Context) : AndroidEngin
 
             val activeOverlay = AndroidEngineUpdater.activeArchive(context)
             ytDlpOverlay = activeOverlay?.absolutePath ?: ""
+            importRunnerModule(runtimeRoot)
             versions = try {
                 loadVersions()
             } catch (error: Exception) {
@@ -180,32 +181,13 @@ internal class BundledEnginePackage(private val context: Context) : AndroidEngin
         }, "zownload-engine-progress-$operationId").apply { start() } else null
 
         val argv = JSONArray()
-            .put(runner.absolutePath)
             .put(requestFile.absolutePath)
             .put(resultFile.absolutePath)
             .put(progressFile.absolutePath)
             .put(cancelFile.absolutePath)
             .toString()
         val encodedArgs = Base64.encodeToString(argv.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-        val resultPathLiteral = "'${resultFile.absolutePath.replace("\\", "\\\\").replace("'", "\\'")}'"
-        val source = """
-            try:
-                import base64, json, runpy, sys
-                sys.argv = json.loads(base64.b64decode('$encodedArgs').decode('utf-8'))
-                runpy.run_path(sys.argv[0], run_name='__main__')
-            except BaseException as error:
-                try:
-                    import traceback
-                    detail = traceback.format_exc()
-                except BaseException:
-                    detail = type(error).__name__ + ': ' + str(error)
-                try:
-                    with open($resultPathLiteral, 'w', encoding='utf-8') as output:
-                        output.write(detail)
-                except BaseException:
-                    pass
-                raise
-        """.trimIndent()
+        val source = "__import__('engine_runner').invoke_encoded('$encodedArgs')"
 
         val runStatus = try {
             NativePythonBridge.run(pythonLibrary.absolutePath, runtimeRoot.absolutePath, source)
@@ -332,15 +314,37 @@ internal class BundledEnginePackage(private val context: Context) : AndroidEngin
         }
     }
 
+    private fun importRunnerModule(root: File) {
+        val runtimeLiteral = "'${root.absolutePath.replace("\\", "\\\\").replace("'", "\\'")}'"
+        val source = """
+            import sys
+            runtime_dir = $runtimeLiteral
+            if runtime_dir not in sys.path:
+                sys.path.insert(0, runtime_dir)
+            import engine_runner
+        """.trimIndent()
+        val status = NativePythonBridge.run(pythonLibrary.absolutePath, root.absolutePath, source)
+        if (status != 0) {
+            throw EngineBridgeException("engine_missing", "Embedded Python failed to load engine_runner (status $status)")
+        }
+    }
+
     private fun copyRunner(root: File): File {
         val target = File(root, "engine_runner.py")
         // This small script ships with the app, so refresh it on app update
-        // even when the larger extracted Python runtime is already present.
-        context.assets.open("engine_runner.py").use { input ->
-            FileOutputStream(target).use { output ->
-                input.copyTo(output)
-                output.fd.sync()
+        // only when its contents actually change.
+        val assetBytes = context.assets.open("engine_runner.py").use { it.readBytes() }
+        if (target.isFile) {
+            try {
+                if (target.readBytes().contentEquals(assetBytes)) {
+                    return target
+                }
+            } catch (_: IOException) {
             }
+        }
+        FileOutputStream(target).use { output ->
+            output.write(assetBytes)
+            output.fd.sync()
         }
         return target
     }
