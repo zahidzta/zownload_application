@@ -91,6 +91,12 @@ fn arguments(paths: &EnginePaths, url: &str, mode: Mode) -> Vec<OsString> {
     args
 }
 
+pub(crate) struct AnalyzedPayload {
+    pub result: AnalyzeResult,
+    pub single_json: Option<Vec<u8>>,
+    pub playlist: Option<(String, PlaylistSnapshot)>,
+}
+
 pub fn analyze(
     paths: &EnginePaths,
     supervisor: &Supervisor,
@@ -106,6 +112,16 @@ pub(crate) fn analyze_classified(
     input: &str,
     cancel: &AtomicBool,
 ) -> (Result<AnalyzeResult, AppError>, bool) {
+    let (result, broken) = analyze_with_cache_data(paths, supervisor, input, cancel);
+    (result.map(|payload| payload.result), broken)
+}
+
+pub(crate) fn analyze_with_cache_data(
+    paths: &EnginePaths,
+    supervisor: &Supervisor,
+    input: &str,
+    cancel: &AtomicBool,
+) -> (Result<AnalyzedPayload, AppError>, bool) {
     let mut broken = false;
     let result = (|| {
         let url = input.trim();
@@ -122,7 +138,31 @@ pub(crate) fn analyze_classified(
             broken = nonzero_is_breakage(output.status.code(), &output.stderr);
             return Err(extraction_error(&output.stderr, output.status.code()));
         }
-        parse_result_classified(url, &output.stdout, &mut broken)
+        let raw: RawInfo = serde_json::from_slice(&output.stdout).map_err(|error| {
+            if is_json_syntax_error(&error) {
+                broken = true;
+            }
+            AppError::new(
+                ErrorCode::Unknown,
+                Some(format!("invalid analysis JSON: {error}")),
+            )
+        })?;
+        let analyzed = parse_raw_result(url, &parsed, &raw)?;
+        match analyzed {
+            AnalyzeResult::Single { .. } => Ok(AnalyzedPayload {
+                result: analyzed,
+                single_json: Some(output.stdout),
+                playlist: None,
+            }),
+            AnalyzeResult::Playlist { .. } => {
+                let playlist = parse_raw_playlist_snapshot(&raw).ok();
+                Ok(AnalyzedPayload {
+                    result: analyzed,
+                    single_json: None,
+                    playlist,
+                })
+            }
+        }
     })();
     (result, broken)
 }

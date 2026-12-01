@@ -290,6 +290,16 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
         title: Option<String>,
         thumbnail: Option<String>,
     ) -> Result<String, AppError> {
+        self.enqueue_with_metadata_and_snapshot(request, title, thumbnail, None)
+    }
+
+    pub(crate) fn enqueue_with_metadata_and_snapshot(
+        self: &Arc<Self>,
+        request: DownloadRequest,
+        title: Option<String>,
+        thumbnail: Option<String>,
+        playlist_snapshot: Option<(String, PlaylistSnapshot)>,
+    ) -> Result<String, AppError> {
         let id = uuid::Uuid::new_v4().to_string();
         let progress = if request.is_playlist {
             Progress::Playlist {
@@ -302,7 +312,7 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
         } else {
             Progress::Single { percent: 0.0 }
         };
-        let item = QueueItem {
+        let mut item = QueueItem {
             id: id.clone(),
             request,
             title: title
@@ -334,6 +344,26 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
                 item.request.is_playlist.then_some(settings.zip_playlists),
             )
             .map_err(|error| failure(error.to_string()))?;
+            if item.request.is_playlist {
+                if let Some((display_title, snapshot)) = playlist_snapshot {
+                    if matches!(
+                        db.save_playlist_snapshot(&id, &display_title, &snapshot),
+                        Ok(true)
+                    ) {
+                        item.title = Some(display_title);
+                        item.progress = Progress::Playlist {
+                            done: 0,
+                            failed: 0,
+                            total: snapshot.entries.len() as u32,
+                            current_title: snapshot
+                                .entries
+                                .first()
+                                .map(|entry| entry.title.clone()),
+                            current_percent: 0.0,
+                        };
+                    }
+                }
+            }
         }
         self.sink.emit_item(&item);
         if let Ok(mut control) = self.control.lock() {
@@ -1388,6 +1418,7 @@ mod tests {
         wait_on_download: Mutex<Option<Arc<AtomicBool>>>,
         fail_next_publish: Mutex<Option<ErrorCode>>,
         download_calls: Mutex<usize>,
+        analyze_calls: Mutex<usize>,
         recorded_albums: Mutex<Vec<Option<String>>>,
         burst_progress: Mutex<Vec<(u64, EngineProgress)>>,
     }
@@ -1409,6 +1440,7 @@ mod tests {
                 wait_on_download: Mutex::new(None),
                 fail_next_publish: Mutex::new(None),
                 download_calls: Mutex::new(0),
+                analyze_calls: Mutex::new(0),
                 recorded_albums: Mutex::new(Vec::new()),
                 burst_progress: Mutex::new(Vec::new()),
             }
@@ -1488,6 +1520,7 @@ mod tests {
 
     impl AndroidEngineBackend for MockBackend {
         fn analyze(&self, url: &str) -> Result<EngineAnalysis, AppError> {
+            *self.analyze_calls.lock().unwrap() += 1;
             Ok(EngineAnalysis {
                 result: AnalyzeResult::Playlist {
                     url: url.to_owned(),
@@ -2311,5 +2344,61 @@ mod tests {
         assert_eq!(detail, "1/4 · Track 2");
         assert_eq!(pct, 38);
         assert!(!indet);
+    }
+
+    #[test]
+    fn cached_playlist_snapshot_skips_second_analyze_while_miss_expands() {
+        let (root, db, backend, _sink, core) = setup();
+        db.lock()
+            .unwrap()
+            .set_settings(&Settings {
+                language: Language::En,
+                zip_playlists: false,
+                download_dir: None,
+            })
+            .unwrap();
+
+        let snapshot = PlaylistSnapshot {
+            entries: vec![
+                SnapshotEntry {
+                    url: "https://example.test/1".into(),
+                    title: "Track One".into(),
+                },
+                SnapshotEntry {
+                    url: "https://example.test/2".into(),
+                    title: "Track Two".into(),
+                },
+            ],
+            next_index: 0,
+        };
+        let req = DownloadRequest {
+            url: "https://example.test/playlist".into(),
+            format: Format::Mp3,
+            quality: Quality::Max,
+            is_playlist: true,
+        };
+        core.enqueue_with_metadata_and_snapshot(
+            req.clone(),
+            Some("Cached Mix".into()),
+            None,
+            Some(("Cached Mix".into(), snapshot)),
+        )
+        .unwrap();
+
+        wait_until(|| db.lock().unwrap().get_history().unwrap().len() == 1);
+        assert_eq!(*backend.analyze_calls.lock().unwrap(), 0);
+        assert_eq!(*backend.download_calls.lock().unwrap(), 2);
+
+        // Without a cached snapshot (e.g. History redownload), Android still expands via analyze.
+        let uncached_req = DownloadRequest {
+            url: "https://example.test/playlist-uncached".into(),
+            ..req
+        };
+        core.enqueue(uncached_req).unwrap();
+        wait_until(|| db.lock().unwrap().get_history().unwrap().len() == 2);
+        assert_eq!(*backend.analyze_calls.lock().unwrap(), 1);
+        assert_eq!(*backend.download_calls.lock().unwrap(), 4);
+
+        let _ = fs::remove_dir_all(root);
     }
 }

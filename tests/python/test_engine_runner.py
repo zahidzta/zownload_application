@@ -29,6 +29,8 @@ class EngineRunnerOpt10Tests(unittest.TestCase):
         sys.path[:] = self.orig_sys_path
         sys.argv[:] = self.orig_sys_argv
         engine_runner._IMPORT_STATE = self.orig_import_state
+        with engine_runner._INFO_CACHE_LOCK:
+            engine_runner._INFO_CACHE.clear()
         for name in [k for k in list(sys.modules) if k == "yt_dlp" or k.startswith("yt_dlp.")]:
             sys.modules.pop(name, None)
 
@@ -210,6 +212,96 @@ class EngineRunnerOpt10Tests(unittest.TestCase):
             )
 
         self.assertEqual([pid for pid, _ in killed], [101])
+
+    def test_info_cache_hit_expiry_and_403_fallback(self) -> None:
+        calls: list[str] = []
+        fail_process_ie = False
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            work = root / "work"
+            work.mkdir()
+            media = work / "cached.mp4"
+
+            class FakeYDL:
+                def __init__(self, options: dict[str, object]) -> None:
+                    self.options = options
+
+                def __enter__(self) -> "FakeYDL":
+                    return self
+
+                def __exit__(self, *_: object) -> None:
+                    return None
+
+                def sanitize_info(self, info: dict[str, object]) -> dict[str, object]:
+                    return dict(info)
+
+                def extract_info(self, url: str, download: bool = False) -> dict[str, object]:
+                    calls.append(f"extract:{download}:{url}")
+                    if download:
+                        media.write_bytes(b"fresh-media")
+                    return {
+                        "id": "vid1",
+                        "title": "Cached Song",
+                        "uploader": "Artist",
+                        "extractor_key": "Youtube",
+                        "duration": 15,
+                        "formats": [{"height": 720, "vcodec": "avc1"}],
+                        "filepath": str(media) if download else None,
+                    }
+
+                def process_ie_result(
+                    self, info_dict: dict[str, object], download: bool = True
+                ) -> dict[str, object]:
+                    calls.append(f"process:{download}:{info_dict.get('id')}")
+                    if fail_process_ie:
+                        raise RuntimeError("HTTP Error 403: Forbidden")
+                    media.write_bytes(b"cached-media")
+                    return {**info_dict, "filepath": str(media)}
+
+            fake_yt_dlp = types.ModuleType("yt_dlp")
+            fake_yt_dlp.YoutubeDL = FakeYDL  # type: ignore[attr-defined]
+            fake_yt_dlp.utils = types.SimpleNamespace(DownloadError=RuntimeError)  # type: ignore[attr-defined]
+            sys.modules["yt_dlp"] = fake_yt_dlp
+
+            url = "https://www.youtube.com/watch?v=vid1"
+            cancel_path = str(work / "cancel")
+            progress_path = str(work / "progress.jsonl")
+            base_req = {
+                "url": url,
+                "format": "mp4",
+                "quality": {"type": "video", "height": 720},
+                "outputTemplate": str(work / "%(title)s.%(ext)s"),
+                "ffmpegPath": "/bin/ffmpeg",
+                "quickJsPath": "/bin/qjs",
+            }
+
+            engine_runner.analyze(base_req, cancel_path)
+            res_hit = engine_runner.download(base_req, progress_path, cancel_path)
+            self.assertEqual(res_hit["bytes"], len(b"cached-media"))
+            self.assertEqual(calls, [f"extract:False:{url}", "process:True:vid1"])
+
+            # 403 on cached process_ie_result must invalidate cache and fall back cleanly.
+            calls.clear()
+            media.unlink()
+            fail_process_ie = True
+            res_fallback = engine_runner.download(base_req, progress_path, cancel_path)
+            self.assertEqual(res_fallback["bytes"], len(b"fresh-media"))
+            self.assertEqual(calls, ["process:True:vid1", f"extract:True:{url}"])
+            self.assertIsNone(engine_runner._take_cached_info(url))
+
+            # Expired cache entry must miss and extract directly.
+            calls.clear()
+            fail_process_ie = False
+            media.unlink()
+            with engine_runner._INFO_CACHE_LOCK:
+                engine_runner._INFO_CACHE[url] = (
+                    engine_runner.time.monotonic() - engine_runner._INFO_CACHE_TTL_SEC - 10.0,
+                    json.dumps({"id": "vid1", "title": "Expired"}),
+                )
+            res_expired = engine_runner.download(base_req, progress_path, cancel_path)
+            self.assertEqual(res_expired["bytes"], len(b"fresh-media"))
+            self.assertEqual(calls, [f"extract:True:{url}"])
 
 
 if __name__ == "__main__":

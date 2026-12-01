@@ -291,7 +291,7 @@ pub async fn analyze_url(app: AppHandle, url: String) -> CommandResult<AnalyzeRe
             .try_state::<Arc<crate::ActiveAnalysis>>()
             .map(|state| Arc::clone(state.inner()));
         // yt-dlp and JSON parsing are blocking work. Keep them off Tauri's UI thread.
-        let result = tauri::async_runtime::spawn_blocking(move || {
+        let payload = tauri::async_runtime::spawn_blocking(move || {
             struct AnalysisGuard(Option<(Arc<crate::ActiveAnalysis>, Arc<AtomicBool>)>);
             impl Drop for AnalysisGuard {
                 fn drop(&mut self) {
@@ -307,7 +307,8 @@ pub async fn analyze_url(app: AppHandle, url: String) -> CommandResult<AnalyzeRe
             let _guard = AnalysisGuard(active_analysis.map(|active| (active, Arc::clone(&cancel))));
             let (read_lease, _probation_guard, probation) = updater::begin_invocation(&data)
                 .map_err(|reason| AppError::new(ErrorCode::EngineMissing, Some(reason)))?;
-            let (first, broken) = analysis::analyze_classified(&paths, &supervisor, &url, &cancel);
+            let (first, broken) =
+                analysis::analyze_with_cache_data(&paths, &supervisor, &url, &cancel);
             if let Some(version) = probation.as_deref() {
                 if broken && !cancel.load(std::sync::atomic::Ordering::SeqCst) {
                     drop(read_lease);
@@ -326,7 +327,7 @@ pub async fn analyze_url(app: AppHandle, url: String) -> CommandResult<AnalyzeRe
                             Some("engine slot poisoned".into()),
                         )
                     })?;
-                    return analysis::analyze(&paths, &supervisor, &url, &cancel);
+                    return analysis::analyze_with_cache_data(&paths, &supervisor, &url, &cancel).0;
                 }
                 if !broken && !cancel.load(std::sync::atomic::Ordering::SeqCst) {
                     let _ = updater::mark_good(&data, version);
@@ -341,10 +342,16 @@ pub async fn analyze_url(app: AppHandle, url: String) -> CommandResult<AnalyzeRe
                 Some(format!("analysis worker: {error}")),
             )
         })??;
-        if let Some(cache) = app.try_state::<crate::AnalysisCache>() {
-            cache.remember(&result);
+        if let Some(cache) = app.try_state::<Arc<crate::AnalysisCache>>() {
+            if let Some(raw_json) = payload.single_json {
+                cache.remember_single(&payload.result, raw_json);
+            } else if let Some((raw_title, snapshot)) = payload.playlist {
+                cache.remember_playlist(&payload.result, raw_title, snapshot);
+            } else {
+                cache.remember(&payload.result);
+            }
         }
-        return Ok(result);
+        return Ok(payload.result);
     }
     #[cfg(target_os = "android")]
     {
@@ -352,20 +359,49 @@ pub async fn analyze_url(app: AppHandle, url: String) -> CommandResult<AnalyzeRe
             .try_state::<Arc<AndroidEngine<tauri::Wry>>>()
             .ok_or_else(|| deferred("Android engine bridge is unavailable"))?;
         let engine = Arc::clone(engine.inner());
-        let result = tauri::async_runtime::spawn_blocking(move || {
-            engine.analyze(&url).map(|analysis| analysis.result)
-        })
-        .await
-        .map_err(|error| {
-            AppError::new(
-                ErrorCode::Unknown,
-                Some(format!("analysis worker: {error}")),
-            )
-        })??;
-        if let Some(cache) = app.try_state::<crate::AnalysisCache>() {
-            cache.remember(&result);
+        let analysis = tauri::async_runtime::spawn_blocking(move || engine.analyze(&url))
+            .await
+            .map_err(|error| {
+                AppError::new(
+                    ErrorCode::Unknown,
+                    Some(format!("analysis worker: {error}")),
+                )
+            })??;
+        if let Some(cache) = app.try_state::<Arc<crate::AnalysisCache>>() {
+            if let AnalyzeResult::Playlist { title, .. } = &analysis.result {
+                let entries: Vec<crate::playlist::PlaylistEntry> = analysis
+                    .entries
+                    .iter()
+                    .take(crate::playlist::MAX_PLAYLIST_ENTRIES)
+                    .enumerate()
+                    .map(|(idx, entry)| crate::playlist::PlaylistEntry {
+                        url: entry.url.clone(),
+                        title: if entry.title.trim().is_empty() {
+                            format!("Track {}", idx + 1)
+                        } else {
+                            entry.title.clone()
+                        },
+                    })
+                    .collect();
+                let snapshot = crate::playlist::PlaylistSnapshot {
+                    entries,
+                    next_index: 0,
+                };
+                let raw_title = if title.trim().is_empty() {
+                    "Playlist".to_owned()
+                } else {
+                    crate::strip_media_extension(title).to_owned()
+                };
+                if snapshot.validate().is_ok() {
+                    cache.remember_playlist(&analysis.result, raw_title, snapshot);
+                } else {
+                    cache.remember(&analysis.result);
+                }
+            } else {
+                cache.remember(&analysis.result);
+            }
         }
-        return Ok(result);
+        return Ok(analysis.result);
     }
     #[cfg(not(any(
         target_os = "windows",
@@ -393,10 +429,30 @@ pub fn enqueue_download(
         target_os = "macos",
         target_os = "android"
     ))]
-    let (mut initial_title, initial_thumbnail) = app
-        .try_state::<crate::AnalysisCache>()
+    let analysis_cache = app.try_state::<Arc<crate::AnalysisCache>>();
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "android"
+    ))]
+    let (mut initial_title, initial_thumbnail) = analysis_cache
+        .as_ref()
         .and_then(|cache| cache.lookup(&request.url))
         .unwrap_or((None, None));
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "android"
+    ))]
+    let cached_playlist = if request.is_playlist {
+        analysis_cache
+            .as_ref()
+            .and_then(|cache| cache.lookup_playlist(&request.url))
+    } else {
+        None
+    };
     #[cfg(any(
         target_os = "windows",
         target_os = "linux",
@@ -416,16 +472,29 @@ pub fn enqueue_download(
         let queue = app
             .try_state::<Arc<QueueCoordinator>>()
             .ok_or_else(|| deferred("desktop queue coordinator unavailable"))?;
-        return queue.enqueue_with_metadata(request, initial_title, initial_thumbnail);
+        let playlist_snapshot = cached_playlist.map(|(raw_title, _, snapshot)| (raw_title, snapshot));
+        return queue.enqueue_with_metadata_and_snapshot(
+            request,
+            initial_title,
+            initial_thumbnail,
+            playlist_snapshot,
+        );
     }
     #[cfg(target_os = "android")]
     {
         let _ = database;
         validate_request(&request)?;
+        let playlist_snapshot =
+            cached_playlist.map(|(_, display_title, snapshot)| (display_title, snapshot));
         return app
             .try_state::<Arc<AndroidQueueCoordinator<tauri::Wry>>>()
             .ok_or_else(|| deferred("Android queue coordinator unavailable"))?
-            .enqueue_with_metadata(request, initial_title, initial_thumbnail);
+            .enqueue_with_metadata_and_snapshot(
+                request,
+                initial_title,
+                initial_thumbnail,
+                playlist_snapshot,
+            );
     }
     #[cfg(not(any(
         target_os = "windows",

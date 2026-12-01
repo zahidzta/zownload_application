@@ -24,6 +24,50 @@ _BITRATE_RE = re.compile(r"Audio:\s*mp3\b.*?(\d+(?:\.\d+)?)\s*kb/s")
 _MAX_COVER_BYTES = 10 * 1024 * 1024
 _IMPORT_LOCK = threading.Lock()
 _IMPORT_STATE: tuple[str, str] | None = None
+_INFO_CACHE_LOCK = threading.Lock()
+_INFO_CACHE: dict[str, tuple[float, str]] = {}
+_INFO_CACHE_TTL_SEC = 480.0
+_INFO_CACHE_MAX_ENTRIES = 8
+
+
+def _remember_info(url: str, downloader: object, info: dict[str, object]) -> None:
+    try:
+        sanitized = downloader.sanitize_info(info) if hasattr(downloader, "sanitize_info") else info  # type: ignore[attr-defined]
+        serialized = json.dumps(sanitized, ensure_ascii=True)
+    except Exception:
+        return
+    now = time.monotonic()
+    with _INFO_CACHE_LOCK:
+        expired = [k for k, (ts, _) in _INFO_CACHE.items() if now - ts >= _INFO_CACHE_TTL_SEC]
+        for key in expired:
+            _INFO_CACHE.pop(key, None)
+        _INFO_CACHE.pop(url, None)
+        while len(_INFO_CACHE) >= _INFO_CACHE_MAX_ENTRIES:
+            oldest = next(iter(_INFO_CACHE))
+            _INFO_CACHE.pop(oldest, None)
+        _INFO_CACHE[url] = (now, serialized)
+
+
+def _take_cached_info(url: str) -> dict[str, object] | None:
+    now = time.monotonic()
+    with _INFO_CACHE_LOCK:
+        expired = [k for k, (ts, _) in _INFO_CACHE.items() if now - ts >= _INFO_CACHE_TTL_SEC]
+        for key in expired:
+            _INFO_CACHE.pop(key, None)
+        entry = _INFO_CACHE.get(url)
+        if entry is None:
+            return None
+        serialized = entry[1]
+    try:
+        parsed = json.loads(serialized)
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+
+
+def _invalidate_cached_info(url: str) -> None:
+    with _INFO_CACHE_LOCK:
+        _INFO_CACHE.pop(url, None)
 
 
 def write_json(path: str, value: object) -> None:
@@ -353,6 +397,12 @@ def analyze(request: dict[str, object], cancel_path: str) -> dict[str, object]:
     try:
         with yt_dlp.YoutubeDL(options) as downloader:
             info = downloader.extract_info(url, download=False)
+            if (
+                isinstance(info, dict)
+                and info.get("_type") not in ("playlist", "multi_video")
+                and not isinstance(info.get("entries"), list)
+            ):
+                _remember_info(url, downloader, info)
     finally:
         stop_event.set()
         watcher.join(1.0)
@@ -650,65 +700,85 @@ def download(request: dict[str, object], progress_path: str, cancel_path: str) -
     options["progress_hooks"] = [progress_hook]
     options["postprocessor_hooks"] = [postprocessor_hook]
 
+    url = str(request["url"])
+    cached_info = _take_cached_info(url)
     stop_event = threading.Event()
     watcher = watch_cancel(cancel_path, stop_event)
     try:
-        with yt_dlp.YoutubeDL(options) as downloader:
-            info = downloader.extract_info(str(request["url"]), download=True)
-            if not isinstance(info, dict):
-                raise RuntimeError("yt-dlp completed without returning an output file")
-            source_path = _resolve_downloaded_path(downloader, info)
-            if not source_path.is_file():
-                raise RuntimeError("yt-dlp reported success but the output file is missing")
-
-            clean_title = strip_media_extension(str(info.get("title") or ""))
-            artist = clean_author(info)
-            display_title = format_display_title(artist, clean_title) or clean_title
-            thumbnail = pick_thumbnail(info)
-
-            append_progress(progress_path, {
-                "status": "postProcessing",
-                "percent": 100.0,
-                "downloadedBytes": 0,
-                "totalBytes": 0,
-                "title": display_title,
-            })
-
-            cover_path = fetch_cover_image(info, work_dir)
+        info: object = None
+        source_path: pathlib.Path | None = None
+        if cached_info is not None:
             try:
-                if format_name == "mp3":
-                    ready_path = work_dir / "zownload_ready.mp3"
-                    run_ffmpeg_mp3(
-                        str(request["ffmpegPath"]),
-                        source_path,
-                        cover_path,
-                        ready_path,
-                        bitrate,
-                        clean_title,
-                        artist,
-                        album,
-                        cancel_path=cancel_path,
-                    )
-                    if source_path.is_file() and source_path.resolve() != ready_path.resolve():
-                        source_path.unlink()
-                    output = ready_path
-                else:
-                    output = source_path
-                    tag_mp4_best_effort(output, clean_title, artist, album, cover_path)
-            finally:
-                if cover_path is not None and cover_path.is_file():
-                    cover_path.unlink()
+                with yt_dlp.YoutubeDL(options) as downloader:
+                    info = downloader.process_ie_result(cached_info, download=True)
+                    if isinstance(info, dict):
+                        source_path = _resolve_downloaded_path(downloader, info)
+            except BaseException as error:
+                if os.path.exists(cancel_path) or error_code(error, False) in (
+                    "disk_full",
+                    "permission_denied",
+                ):
+                    raise
+                _invalidate_cached_info(url)
+                info = None
+                source_path = None
+        if not isinstance(info, dict):
+            with yt_dlp.YoutubeDL(options) as downloader:
+                info = downloader.extract_info(url, download=True)
+                if not isinstance(info, dict):
+                    raise RuntimeError("yt-dlp completed without returning an output file")
+                source_path = _resolve_downloaded_path(downloader, info)
+        if source_path is None or not source_path.is_file():
+            raise RuntimeError("yt-dlp reported success but the output file is missing")
 
-            if not output.is_file():
-                raise RuntimeError("yt-dlp reported success but the output file is missing")
-            return {
-                "path": str(output),
-                "title": clean_title,
-                "author": artist,
-                "displayTitle": display_title,
-                "thumbnail": thumbnail,
-                "bytes": output.stat().st_size,
-            }
+        clean_title = strip_media_extension(str(info.get("title") or ""))
+        artist = clean_author(info)
+        display_title = format_display_title(artist, clean_title) or clean_title
+        thumbnail = pick_thumbnail(info)
+
+        append_progress(progress_path, {
+            "status": "postProcessing",
+            "percent": 100.0,
+            "downloadedBytes": 0,
+            "totalBytes": 0,
+            "title": display_title,
+        })
+
+        cover_path = fetch_cover_image(info, work_dir)
+        try:
+            if format_name == "mp3":
+                ready_path = work_dir / "zownload_ready.mp3"
+                run_ffmpeg_mp3(
+                    str(request["ffmpegPath"]),
+                    source_path,
+                    cover_path,
+                    ready_path,
+                    bitrate,
+                    clean_title,
+                    artist,
+                    album,
+                    cancel_path=cancel_path,
+                )
+                if source_path.is_file() and source_path.resolve() != ready_path.resolve():
+                    source_path.unlink()
+                output = ready_path
+            else:
+                output = source_path
+                tag_mp4_best_effort(output, clean_title, artist, album, cover_path)
+        finally:
+            if cover_path is not None and cover_path.is_file():
+                cover_path.unlink()
+
+        if not output.is_file():
+            raise RuntimeError("yt-dlp reported success but the output file is missing")
+        return {
+            "path": str(output),
+            "title": clean_title,
+            "author": artist,
+            "displayTitle": display_title,
+            "thumbnail": thumbnail,
+            "bytes": output.stat().st_size,
+        }
     finally:
         stop_event.set()
         watcher.join(1.0)

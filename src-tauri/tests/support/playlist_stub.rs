@@ -31,6 +31,14 @@ fn main() {
     };
     let target = args.iter().position(|arg| arg == "-o").map(|index| &args[index + 1]).unwrap();
     let target = PathBuf::from(target.replace("%(ext)s", extension));
+    if args.iter().any(|arg| arg == "--write-info-json") {
+        let info_path = target.parent().unwrap().join("source.info.json");
+        fs::write(
+            info_path,
+            format!("{{\"id\":\"{id}\",\"title\":\"Track\",\"artist\":\"Artist\",\"ext\":\"{extension}\"}}"),
+        )
+        .unwrap();
+    }
     let bytes = fs::copy(source, target).unwrap();
     let mut trace = fs::OpenOptions::new().create(true).append(true)
         .open(env::var_os("ZOWNLOAD_PLAYLIST_STUB_TRACE").unwrap()).unwrap();

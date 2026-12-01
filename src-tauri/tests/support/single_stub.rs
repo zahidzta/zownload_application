@@ -15,6 +15,14 @@ fn main() {
     assert!(args.contains(&"--part".to_owned()));
     let position = args.iter().position(|arg| arg == "-o").expect("output option");
     let output = PathBuf::from(args[position + 1].replace("%(ext)s", "mp3"));
+    if args.iter().any(|arg| arg == "--write-info-json") {
+        let info_path = output.parent().unwrap().join("source.info.json");
+        fs::write(
+            info_path,
+            r#"{"id":"local-high","title":"local-high","ext":"mp3","acodec":"mp3","formats":[{"ext":"mp3","acodec":"mp3","vcodec":"none"}]}"#,
+        )
+        .unwrap();
+    }
     let source = PathBuf::from(env::var_os("ZOWNLOAD_SINGLE_STUB_SOURCE").expect("fixture path"));
     let bytes = fs::copy(source, output).expect("copy fixture into private work folder");
     println!("ZP1|local-high|downloading|{bytes}|{bytes}");

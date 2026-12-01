@@ -806,3 +806,110 @@ fn playlist_pause_restarts_at_current_entry_and_remove_cleans_partials() {
     assert!(!root.join("app-data/downloads").join(&removed).exists());
     assert_eq!(reopened.lock().unwrap().get_history().unwrap().len(), 1);
 }
+
+#[test]
+fn cached_playlist_snapshot_skips_second_expansion_and_runs_one_spawn_per_entry() {
+    let _test_lock = TEST_LOCK.lock().unwrap();
+    let root = std::env::temp_dir().join(format!("zownload-pl-cache-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&root).unwrap();
+    let stub = root.join("yt-dlp.exe");
+    let stub_src = root.join("stub.rs");
+    fs::write(
+        &stub_src,
+        r##"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 zahidzta
+use std::{env, fs, io::Write, path::PathBuf};
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("-nostdin") {
+        let input = &args[args.iter().position(|a| a == "-i").unwrap() + 1];
+        fs::copy(input, args.last().unwrap()).unwrap();
+        return;
+    }
+    let trace = env::var_os("ZOWNLOAD_PL_CACHE_TRACE").unwrap();
+    let mut log = fs::OpenOptions::new().create(true).append(true).open(trace).unwrap();
+    if args.contains(&"--flat-playlist".into()) {
+        writeln!(log, "EXPAND").unwrap();
+        println!(r#"{{"_type":"playlist","title":"Mix","entries":[{{"title":"A","webpage_url":"https://example.com/entry/a"}},{{"title":"B","webpage_url":"https://example.com/entry/b"}}]}}"#);
+        return;
+    }
+    let url = args.last().unwrap();
+    let id = url.rsplit('/').next().unwrap();
+    writeln!(log, "ENTRY|{id}").unwrap();
+    let out = PathBuf::from(&args[args.iter().position(|a| a == "-o").unwrap() + 1].replace("%(ext)s", "mp4"));
+    fs::write(
+        out.parent().unwrap().join("source.info.json"),
+        format!(r#"{{"id":"{id}","title":"{id}","ext":"mp4","formats":[{{"ext":"mp4","height":240,"vcodec":"h264"}}]}}"#),
+    ).unwrap();
+    fs::write(&out, b"mp4bytes").unwrap();
+    println!("ZP1|{id}|downloading|8|8");
+    println!("ZP1|{id}|finished|8|8");
+}
+"##,
+    )
+    .unwrap();
+    assert!(std::process::Command::new("rustc")
+        .arg(&stub_src)
+        .arg("-o")
+        .arg(&stub)
+        .status()
+        .unwrap()
+        .success());
+
+    let db_path = root.join("state.sqlite3");
+    let db = Arc::new(Mutex::new(Database::open_at(&db_path).unwrap()));
+    db.lock()
+        .unwrap()
+        .set_settings(&Settings {
+            language: Language::En,
+            zip_playlists: false,
+            download_dir: Some(root.join("Out").to_string_lossy().into_owned()),
+        })
+        .unwrap();
+    let coordinator = QueueCoordinator::new(
+        Arc::clone(&db),
+        Some(EnginePaths {
+            yt_dlp: stub.clone(),
+            ffmpeg: stub,
+            quickjs: root.join("qjs.exe"),
+        }),
+        Supervisor::install().unwrap(),
+        root.join("app-data"),
+        None,
+        root.join("Downloads"),
+        Arc::new(|_| {}),
+    );
+    let trace = root.join("trace.txt");
+    std::env::set_var("ZOWNLOAD_PL_CACHE_TRACE", &trace);
+    let snapshot = PlaylistSnapshot {
+        entries: vec![
+            PlaylistEntry {
+                url: "https://example.com/entry/a".into(),
+                title: "A".into(),
+            },
+            PlaylistEntry {
+                url: "https://example.com/entry/b".into(),
+                title: "B".into(),
+            },
+        ],
+        next_index: 0,
+    };
+    coordinator
+        .enqueue_with_metadata_and_snapshot(
+            playlist_request("cached"),
+            Some("Mix".into()),
+            None,
+            Some(("Mix".into(), snapshot)),
+        )
+        .unwrap();
+    until(|| db.lock().unwrap().get_history().unwrap().len() == 1);
+    std::env::remove_var("ZOWNLOAD_PL_CACHE_TRACE");
+    let spawns: Vec<String> = fs::read_to_string(&trace)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(spawns, vec!["ENTRY|a", "ENTRY|b"]);
+    let _ = fs::remove_dir_all(root);
+}

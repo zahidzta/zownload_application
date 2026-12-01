@@ -14,7 +14,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
     thread,
     time::{Duration, Instant},
@@ -61,6 +61,7 @@ pub struct QueueCoordinator {
     downloads: PathBuf,
     emit: Emit,
     control: Mutex<Control>,
+    analysis_cache: OnceLock<Arc<crate::AnalysisCache>>,
 }
 
 fn failure(detail: impl Into<String>) -> AppError {
@@ -95,7 +96,12 @@ impl QueueCoordinator {
             downloads,
             emit,
             control: Mutex::new(Control::default()),
+            analysis_cache: OnceLock::new(),
         })
+    }
+
+    pub(crate) fn attach_analysis_cache(&self, cache: Arc<crate::AnalysisCache>) {
+        let _ = self.analysis_cache.set(cache);
     }
 
     fn db(&self) -> Result<std::sync::MutexGuard<'_, Database>, AppError> {
@@ -169,6 +175,16 @@ impl QueueCoordinator {
         title: Option<String>,
         thumbnail: Option<String>,
     ) -> Result<String, AppError> {
+        self.enqueue_with_metadata_and_snapshot(request, title, thumbnail, None)
+    }
+
+    pub fn enqueue_with_metadata_and_snapshot(
+        self: &Arc<Self>,
+        request: DownloadRequest,
+        title: Option<String>,
+        thumbnail: Option<String>,
+        playlist_snapshot: Option<(String, crate::playlist::PlaylistSnapshot)>,
+    ) -> Result<String, AppError> {
         let control = self
             .control
             .lock()
@@ -194,7 +210,7 @@ impl QueueCoordinator {
         } else {
             Progress::Single { percent: 0.0 }
         };
-        let item = QueueItem {
+        let mut item = QueueItem {
             id: id.clone(),
             request,
             title: title
@@ -222,6 +238,23 @@ impl QueueCoordinator {
             item.request.is_playlist.then_some(settings.zip_playlists),
         )
         .map_err(|error| failure(error.to_string()))?;
+        if item.request.is_playlist {
+            if let Some((raw_title, snapshot)) = playlist_snapshot {
+                if matches!(
+                    db.save_playlist_snapshot(&id, &raw_title, &snapshot),
+                    Ok(true)
+                ) {
+                    item.title = Some(raw_title);
+                    item.progress = Progress::Playlist {
+                        done: 0,
+                        failed: 0,
+                        total: snapshot.entries.len() as u32,
+                        current_title: snapshot.entries.first().map(|entry| entry.title.clone()),
+                        current_percent: 0.0,
+                    };
+                }
+            }
+        }
         drop(db);
         (self.emit)(QueueEvent::Updated(item));
         drop(control);
@@ -987,21 +1020,33 @@ impl QueueCoordinator {
                     .put_download_paths(record)
                     .map_err(|error| failure(error.to_string()))
             };
+            let cached_info = self
+                .analysis_cache
+                .get()
+                .and_then(|cache| cache.lookup_single_info(&item.request.url));
             let result = match updater::begin_invocation(&self.app_data) {
                 Ok((read_lease, _probation_guard, probation)) => {
                     let mut broken = false;
-                    let first = single::run_single_classified(
+                    let mut cache_invalidated = false;
+                    let first = single::run_single_with_cache_classified(
                         engine,
                         &self.supervisor,
                         &mut disk,
                         &self.app_data,
                         &id,
                         &item.request,
+                        cached_info.as_deref(),
                         &cancel,
                         Arc::clone(&observe),
                         &mut persist,
+                        &mut cache_invalidated,
                         &mut broken,
                     );
+                    if cache_invalidated {
+                        if let Some(cache) = self.analysis_cache.get() {
+                            cache.invalidate_single_info(&item.request.url);
+                        }
+                    }
                     if broken && !cancel.load(Ordering::SeqCst) && probation.is_some() {
                         drop(read_lease);
                         let fallback = match updater::slot().write() {

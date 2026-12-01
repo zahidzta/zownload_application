@@ -121,12 +121,72 @@ impl ActiveAnalysis {
     }
 }
 
+pub(crate) const ANALYSIS_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(8 * 60);
+const MAX_SINGLE_INFO_ENTRIES: usize = 8;
+const MAX_SINGLE_INFO_TOTAL_BYTES: usize = 32 * 1024 * 1024;
+const MAX_PLAYLIST_CACHE_ENTRIES: usize = 16;
+
 #[derive(Default)]
+struct AnalysisCacheInner {
+    entries: std::collections::VecDeque<(String, String, Option<String>)>,
+    single_infos: std::collections::VecDeque<(String, std::sync::Arc<[u8]>, std::time::Instant)>,
+    playlists: std::collections::VecDeque<(
+        String,
+        String,
+        String,
+        playlist::PlaylistSnapshot,
+        std::time::Instant,
+    )>,
+}
+
 pub(crate) struct AnalysisCache {
-    entries: std::sync::Mutex<std::collections::VecDeque<(String, String, Option<String>)>>,
+    inner: std::sync::Mutex<AnalysisCacheInner>,
+    ttl: std::time::Duration,
+}
+
+impl Default for AnalysisCache {
+    fn default() -> Self {
+        Self {
+            inner: std::sync::Mutex::new(AnalysisCacheInner::default()),
+            ttl: ANALYSIS_CACHE_TTL,
+        }
+    }
 }
 
 impl AnalysisCache {
+    #[cfg(test)]
+    pub(crate) fn with_ttl(ttl: std::time::Duration) -> Self {
+        Self {
+            inner: std::sync::Mutex::new(AnalysisCacheInner::default()),
+            ttl,
+        }
+    }
+
+    fn prune_expired(inner: &mut AnalysisCacheInner, ttl: std::time::Duration, now: std::time::Instant) {
+        inner
+            .single_infos
+            .retain(|(_, _, analyzed_at)| now.saturating_duration_since(*analyzed_at) < ttl);
+        inner
+            .playlists
+            .retain(|(_, _, _, _, analyzed_at)| now.saturating_duration_since(*analyzed_at) < ttl);
+    }
+
+    fn remember_display(
+        entries: &mut std::collections::VecDeque<(String, String, Option<String>)>,
+        url: &str,
+        display_title: String,
+        thumbnail: Option<String>,
+    ) {
+        if display_title.is_empty() && thumbnail.is_none() {
+            return;
+        }
+        entries.retain(|(existing_url, _, _)| existing_url != url);
+        if entries.len() >= 64 {
+            entries.pop_front();
+        }
+        entries.push_back((url.to_owned(), display_title, thumbnail));
+    }
+
     pub(crate) fn remember(&self, result: &contract::AnalyzeResult) {
         let (url, author, title, thumbnail) = match result {
             contract::AnalyzeResult::Single {
@@ -145,22 +205,101 @@ impl AnalysisCache {
             } => (url, author.as_str(), title.as_str(), thumbnail.clone()),
         };
         let display_title = format_display_title(Some(author), title);
-        if display_title.is_empty() && thumbnail.is_none() {
-            return;
-        }
-        let Ok(mut entries) = self.entries.lock() else {
+        let Ok(mut inner) = self.inner.lock() else {
             return;
         };
-        entries.retain(|(existing_url, _, _)| existing_url != url);
-        if entries.len() >= 64 {
-            entries.pop_front();
+        Self::remember_display(&mut inner.entries, url, display_title, thumbnail);
+    }
+
+    pub(crate) fn remember_single(&self, result: &contract::AnalyzeResult, raw_json: Vec<u8>) {
+        let contract::AnalyzeResult::Single {
+            url,
+            title,
+            author,
+            thumbnail,
+            ..
+        } = result
+        else {
+            self.remember(result);
+            return;
+        };
+        let display_title = format_display_title(Some(author), title);
+        let Ok(mut inner) = self.inner.lock() else {
+            return;
+        };
+        Self::remember_display(&mut inner.entries, url, display_title, thumbnail.clone());
+        if raw_json.is_empty() || raw_json.len() > MAX_SINGLE_INFO_TOTAL_BYTES {
+            return;
         }
-        entries.push_back((url.clone(), display_title, thumbnail));
+        let now = std::time::Instant::now();
+        Self::prune_expired(&mut inner, self.ttl, now);
+        inner
+            .single_infos
+            .retain(|(existing_url, _, _)| existing_url != url);
+        let payload: std::sync::Arc<[u8]> = raw_json.into();
+        let mut total_bytes: usize = inner
+            .single_infos
+            .iter()
+            .map(|(_, bytes, _)| bytes.len())
+            .sum();
+        while inner.single_infos.len() >= MAX_SINGLE_INFO_ENTRIES
+            || total_bytes.saturating_add(payload.len()) > MAX_SINGLE_INFO_TOTAL_BYTES
+        {
+            let Some((_, evicted, _)) = inner.single_infos.pop_front() else {
+                break;
+            };
+            total_bytes = total_bytes.saturating_sub(evicted.len());
+        }
+        inner.single_infos.push_back((url.clone(), payload, now));
+    }
+
+    pub(crate) fn remember_playlist(
+        &self,
+        result: &contract::AnalyzeResult,
+        raw_title: String,
+        snapshot: playlist::PlaylistSnapshot,
+    ) {
+        let contract::AnalyzeResult::Playlist {
+            url,
+            title,
+            author,
+            thumbnail,
+            ..
+        } = result
+        else {
+            self.remember(result);
+            return;
+        };
+        let display_title = format_display_title(Some(author), title);
+        let effective_display = if display_title.is_empty() {
+            raw_title.clone()
+        } else {
+            display_title.clone()
+        };
+        let Ok(mut inner) = self.inner.lock() else {
+            return;
+        };
+        Self::remember_display(&mut inner.entries, url, display_title, thumbnail.clone());
+        if raw_title.trim().is_empty() || snapshot.validate().is_err() {
+            return;
+        }
+        let now = std::time::Instant::now();
+        Self::prune_expired(&mut inner, self.ttl, now);
+        inner
+            .playlists
+            .retain(|(existing_url, _, _, _, _)| existing_url != url);
+        if inner.playlists.len() >= MAX_PLAYLIST_CACHE_ENTRIES {
+            inner.playlists.pop_front();
+        }
+        inner
+            .playlists
+            .push_back((url.clone(), raw_title, effective_display, snapshot, now));
     }
 
     pub(crate) fn lookup(&self, url: &str) -> Option<(Option<String>, Option<String>)> {
-        let entries = self.entries.lock().ok()?;
-        entries
+        let inner = self.inner.lock().ok()?;
+        inner
+            .entries
             .iter()
             .rev()
             .find(|(existing_url, _, _)| existing_url == url)
@@ -169,6 +308,41 @@ impl AnalysisCache {
                     (!title.is_empty()).then_some(title.clone()),
                     thumbnail.clone(),
                 )
+            })
+    }
+
+    pub(crate) fn lookup_single_info(&self, url: &str) -> Option<std::sync::Arc<[u8]>> {
+        let mut inner = self.inner.lock().ok()?;
+        Self::prune_expired(&mut inner, self.ttl, std::time::Instant::now());
+        inner
+            .single_infos
+            .iter()
+            .rev()
+            .find(|(existing_url, _, _)| existing_url == url)
+            .map(|(_, bytes, _)| std::sync::Arc::clone(bytes))
+    }
+
+    pub(crate) fn invalidate_single_info(&self, url: &str) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner
+                .single_infos
+                .retain(|(existing_url, _, _)| existing_url != url);
+        }
+    }
+
+    pub(crate) fn lookup_playlist(
+        &self,
+        url: &str,
+    ) -> Option<(String, String, playlist::PlaylistSnapshot)> {
+        let mut inner = self.inner.lock().ok()?;
+        Self::prune_expired(&mut inner, self.ttl, std::time::Instant::now());
+        inner
+            .playlists
+            .iter()
+            .rev()
+            .find(|(existing_url, _, _, _, _)| existing_url == url)
+            .map(|(_, raw_title, display_title, snapshot, _)| {
+                (raw_title.clone(), display_title.clone(), snapshot.clone())
             })
     }
 }
@@ -182,7 +356,8 @@ pub fn run() {
     let builder = builder.plugin(engine::init());
     let builder = builder
         .setup(|app| {
-            app.manage(AnalysisCache::default());
+            let analysis_cache = std::sync::Arc::new(AnalysisCache::default());
+            app.manage(std::sync::Arc::clone(&analysis_cache));
             let active_analysis = std::sync::Arc::new(ActiveAnalysis::default());
             app.manage(std::sync::Arc::clone(&active_analysis));
             #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
@@ -235,6 +410,7 @@ pub fn run() {
                     app.path().download_dir()?,
                     commands::queue_sink(app.handle().clone()),
                 );
+                queue.attach_analysis_cache(std::sync::Arc::clone(&analysis_cache));
                 app.manage(std::sync::Arc::clone(&queue));
                 if let Err(error) = queue.kick() {
                     diagnostics::log_warn(
@@ -346,5 +522,86 @@ mod tests {
         active.finish(&third);
         active.cancel();
         assert!(!third.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn analysis_cache_handles_hits_invalidation_expiry_and_bounded_eviction() {
+        let cache = AnalysisCache::with_ttl(std::time::Duration::from_millis(60));
+        let single = contract::AnalyzeResult::Single {
+            url: "https://example.com/watch?v=1".into(),
+            title: "Song".into(),
+            author: "Artist".into(),
+            thumbnail: Some("https://example.com/thumb.jpg".into()),
+            duration_sec: 12,
+            site: "Example".into(),
+            video_heights: vec![720],
+            audio_output_bitrates: vec![320, 256, 192, 128],
+            estimates: None,
+        };
+        cache.remember_single(&single, br#"{"id":"1","title":"Song"}"#.to_vec());
+        assert_eq!(
+            cache
+                .lookup_single_info("https://example.com/watch?v=1")
+                .as_deref(),
+            Some(br#"{"id":"1","title":"Song"}"#.as_slice())
+        );
+        assert!(cache.lookup_single_info("https://example.com/missing").is_none());
+
+        cache.invalidate_single_info("https://example.com/watch?v=1");
+        assert!(cache
+            .lookup_single_info("https://example.com/watch?v=1")
+            .is_none());
+
+        let playlist = contract::AnalyzeResult::Playlist {
+            url: "https://example.com/playlist?list=1".into(),
+            title: "Mix".into(),
+            author: "Curator".into(),
+            thumbnail: None,
+            site: "Example".into(),
+            item_count: 1,
+            item_titles: vec!["One".into()],
+        };
+        let snapshot = playlist::PlaylistSnapshot {
+            entries: vec![playlist::PlaylistEntry {
+                url: "https://example.com/watch?v=a".into(),
+                title: "One".into(),
+            }],
+            next_index: 0,
+        };
+        cache.remember_single(&single, br#"{"id":"1"}"#.to_vec());
+        cache.remember_playlist(&playlist, "Mix".into(), snapshot.clone());
+        assert!(cache
+            .lookup_playlist("https://example.com/playlist?list=1")
+            .is_some());
+
+        std::thread::sleep(std::time::Duration::from_millis(80));
+        assert!(cache
+            .lookup_single_info("https://example.com/watch?v=1")
+            .is_none());
+        assert!(cache
+            .lookup_playlist("https://example.com/playlist?list=1")
+            .is_none());
+
+        let long_cache = AnalysisCache::default();
+        for idx in 0..12 {
+            let item = contract::AnalyzeResult::Single {
+                url: format!("https://example.com/watch?v={idx}"),
+                title: format!("Title {idx}"),
+                author: "Artist".into(),
+                thumbnail: None,
+                duration_sec: 10,
+                site: "Example".into(),
+                video_heights: vec![720],
+                audio_output_bitrates: vec![320, 256, 192, 128],
+                estimates: None,
+            };
+            long_cache.remember_single(&item, vec![b'{'; 64]);
+        }
+        assert!(long_cache
+            .lookup_single_info("https://example.com/watch?v=0")
+            .is_none());
+        assert!(long_cache
+            .lookup_single_info("https://example.com/watch?v=11")
+            .is_some());
     }
 }

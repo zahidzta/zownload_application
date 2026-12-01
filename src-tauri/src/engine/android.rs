@@ -410,6 +410,17 @@ impl<R: Runtime> AndroidQueueCoordinator<R> {
         self.core.enqueue_with_metadata(request, title, thumbnail)
     }
 
+    pub(crate) fn enqueue_with_metadata_and_snapshot(
+        &self,
+        request: DownloadRequest,
+        title: Option<String>,
+        thumbnail: Option<String>,
+        playlist_snapshot: Option<(String, crate::playlist::PlaylistSnapshot)>,
+    ) -> Result<String, AppError> {
+        self.core
+            .enqueue_with_metadata_and_snapshot(request, title, thumbnail, playlist_snapshot)
+    }
+
     pub fn pause(&self, id: &str) -> Result<(), AppError> {
         self.core.pause(id)
     }
