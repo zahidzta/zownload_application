@@ -86,6 +86,42 @@ pub(crate) fn format_display_title(author: Option<&str>, title: &str) -> String 
 }
 
 #[derive(Default)]
+pub(crate) struct ActiveAnalysis {
+    current: std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
+}
+
+impl ActiveAnalysis {
+    pub(crate) fn start(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        let token = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        if let Ok(mut guard) = self.current.lock() {
+            if let Some(previous) = guard.replace(std::sync::Arc::clone(&token)) {
+                previous.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        token
+    }
+
+    pub(crate) fn cancel(&self) {
+        if let Ok(mut guard) = self.current.lock() {
+            if let Some(active) = guard.take() {
+                active.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    }
+
+    pub(crate) fn finish(&self, token: &std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        if let Ok(mut guard) = self.current.lock() {
+            if guard
+                .as_ref()
+                .is_some_and(|active| std::sync::Arc::ptr_eq(active, token))
+            {
+                *guard = None;
+            }
+        }
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct AnalysisCache {
     entries: std::sync::Mutex<std::collections::VecDeque<(String, String, Option<String>)>>,
 }
@@ -147,6 +183,15 @@ pub fn run() {
     let builder = builder
         .setup(|app| {
             app.manage(AnalysisCache::default());
+            let active_analysis = std::sync::Arc::new(ActiveAnalysis::default());
+            app.manage(std::sync::Arc::clone(&active_analysis));
+            #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+            {
+                let cancel_listener = std::sync::Arc::clone(&active_analysis);
+                tauri::Listener::listen(app, "analysis:cancel", move |_| {
+                    cancel_listener.cancel();
+                });
+            }
             // Production persistence is shared by desktop and Android. The old
             // 0C spike database remains separate until its bridge is retired.
             let app_data = app.path().app_local_data_dir()?;
@@ -234,6 +279,9 @@ pub fn run() {
         .on_window_event(|window, event| {
             #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
             if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                if let Some(active) = window.try_state::<std::sync::Arc<ActiveAnalysis>>() {
+                    active.cancel();
+                }
                 if let Some(queue) =
                     window.try_state::<std::sync::Arc<engine::queue::QueueCoordinator>>()
                 {
@@ -272,4 +320,31 @@ pub fn run() {
     builder
         .run(tauri::generate_context!())
         .expect("error while running Zownload");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn active_analysis_cancels_prior_token_and_ignores_stale_finish() {
+        let active = ActiveAnalysis::default();
+        let first = active.start();
+        assert!(!first.load(Ordering::SeqCst));
+
+        let second = active.start();
+        assert!(first.load(Ordering::SeqCst));
+        assert!(!second.load(Ordering::SeqCst));
+
+        // Finishing the superseded token must not clear the newer active token.
+        active.finish(&first);
+        active.cancel();
+        assert!(second.load(Ordering::SeqCst));
+
+        let third = active.start();
+        active.finish(&third);
+        active.cancel();
+        assert!(!third.load(Ordering::SeqCst));
+    }
 }

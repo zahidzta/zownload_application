@@ -11,8 +11,11 @@ use super::{
 };
 use crate::contract::{AnalyzeResult, AppError, ErrorCode};
 pub use crate::playlist::{PlaylistEntry, PlaylistSnapshot, MAX_PLAYLIST_ENTRIES};
-use serde_json::Value;
-use std::{collections::BTreeSet, ffi::OsString, sync::atomic::AtomicBool, time::Duration};
+use serde::{
+    de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor},
+    Deserialize,
+};
+use std::{collections::BTreeSet, ffi::OsString, fmt, sync::atomic::AtomicBool, time::Duration};
 use url::Url;
 
 const ANALYSIS_TIMEOUT: Duration = Duration::from_secs(180);
@@ -119,10 +122,7 @@ pub(crate) fn analyze_classified(
             broken = nonzero_is_breakage(output.status.code(), &output.stderr);
             return Err(extraction_error(&output.stderr, output.status.code()));
         }
-        if serde_json::from_slice::<Value>(&output.stdout).is_err() {
-            broken = true;
-        }
-        parse_result(url, &output.stdout)
+        parse_result_classified(url, &output.stdout, &mut broken)
     })();
     (result, broken)
 }
@@ -164,56 +164,353 @@ pub(crate) fn expand_playlist_classified(
             broken = nonzero_is_breakage(output.status.code(), &output.stderr);
             return Err(extraction_error(&output.stderr, output.status.code()));
         }
-        if serde_json::from_slice::<Value>(&output.stdout).is_err() {
-            broken = true;
-        }
-        parse_playlist_snapshot(&output.stdout)
+        parse_playlist_snapshot_classified(&output.stdout, &mut broken)
     })();
     (result, broken)
 }
 
-pub fn parse_playlist_snapshot(json: &[u8]) -> Result<(String, PlaylistSnapshot), AppError> {
-    if json.len() > OUTPUT_LIMIT {
-        return Err(AppError::new(
-            ErrorCode::Unknown,
-            Some("playlist JSON is too large".into()),
-        ));
+pub(super) fn deserialize_opt_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct OptStringVisitor;
+
+    impl<'de> Visitor<'de> for OptStringVisitor {
+        type Value = Option<String>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("an optional string or ignored JSON value")
+        }
+
+        fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+            Ok(Some(value.to_owned()))
+        }
+
+        fn visit_string<E: de::Error>(self, value: String) -> Result<Self::Value, E> {
+            Ok(Some(value))
+        }
+
+        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
     }
-    let value: Value = serde_json::from_slice(json).map_err(|error| {
-        AppError::new(
-            ErrorCode::Unknown,
-            Some(format!("invalid playlist JSON: {error}")),
-        )
-    })?;
-    if nonempty(&value, "_type") != Some("playlist") {
+
+    deserializer.deserialize_any(OptStringVisitor)
+}
+
+pub(super) fn deserialize_opt_u32<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct OptU32Visitor;
+
+    impl<'de> Visitor<'de> for OptU32Visitor {
+        type Value = Option<u32>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("an optional unsigned integer or ignored JSON value")
+        }
+
+        fn visit_u64<E: de::Error>(self, value: u64) -> Result<Self::Value, E> {
+            Ok(u32::try_from(value).ok())
+        }
+
+        fn visit_i64<E: de::Error>(self, value: i64) -> Result<Self::Value, E> {
+            Ok(u32::try_from(value).ok())
+        }
+
+        fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+    }
+
+    deserializer.deserialize_any(OptU32Visitor)
+}
+
+pub(super) fn deserialize_opt_f64<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct OptF64Visitor;
+
+    impl<'de> Visitor<'de> for OptF64Visitor {
+        type Value = Option<f64>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("an optional number or ignored JSON value")
+        }
+
+        fn visit_u64<E: de::Error>(self, value: u64) -> Result<Self::Value, E> {
+            Ok(Some(value as f64))
+        }
+
+        fn visit_i64<E: de::Error>(self, value: i64) -> Result<Self::Value, E> {
+            Ok(Some(value as f64))
+        }
+
+        fn visit_f64<E: de::Error>(self, value: f64) -> Result<Self::Value, E> {
+            Ok(Some(value))
+        }
+
+        fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+    }
+
+    deserializer.deserialize_any(OptF64Visitor)
+}
+
+pub(super) fn deserialize_opt_vec<'de, D, T>(
+    deserializer: D,
+) -> Result<Option<Vec<Option<T>>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct OptVecVisitor<T>(std::marker::PhantomData<T>);
+
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for OptVecVisitor<T> {
+        type Value = Option<Vec<Option<T>>>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("an optional array or ignored JSON value")
+        }
+
+        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut items = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+            while let Some(item) = seq.next_element::<Option<T>>()? {
+                items.push(item);
+            }
+            Ok(Some(items))
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+    }
+
+    deserializer.deserialize_any(OptVecVisitor(std::marker::PhantomData))
+}
+
+pub(super) fn is_json_syntax_error(error: &serde_json::Error) -> bool {
+    error.is_syntax() || error.is_eof() || error.is_io()
+}
+
+pub(super) fn nonempty_str(value: &Option<String>) -> Option<&str> {
+    value.as_deref().filter(|text| !text.trim().is_empty())
+}
+
+#[derive(Deserialize)]
+pub(super) struct RawFormat {
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    pub vcodec: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    pub ext: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_u32")]
+    pub height: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct RawThumbnail {
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RawPlaylistEntry {
+    #[serde(default, rename = "_type", deserialize_with = "deserialize_opt_string")]
+    kind: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    title: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    url: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    webpage_url: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    ie_key: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    extractor_key: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    thumbnail: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_vec")]
+    thumbnails: Option<Vec<Option<RawThumbnail>>>,
+}
+
+#[derive(Deserialize)]
+struct RawInfo {
+    #[serde(default, rename = "_type", deserialize_with = "deserialize_opt_string")]
+    kind: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    title: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    artist: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    creator: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    uploader: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    channel: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    uploader_id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    extractor_key: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    thumbnail: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_vec")]
+    thumbnails: Option<Vec<Option<RawThumbnail>>>,
+    #[serde(default, deserialize_with = "deserialize_opt_f64")]
+    duration: Option<f64>,
+    #[serde(default, deserialize_with = "deserialize_opt_vec")]
+    formats: Option<Vec<Option<RawFormat>>>,
+    #[serde(default, deserialize_with = "deserialize_opt_vec")]
+    entries: Option<Vec<Option<RawPlaylistEntry>>>,
+}
+
+fn parse_raw_playlist_snapshot(raw: &RawInfo) -> Result<(String, PlaylistSnapshot), AppError> {
+    if nonempty_str(&raw.kind) != Some("playlist") {
         return Err(AppError::new(
             ErrorCode::Unknown,
             Some("source is not a playlist".into()),
         ));
     }
-    let title = nonempty(&value, "title")
+    let title = nonempty_str(&raw.title)
         .ok_or_else(|| AppError::new(ErrorCode::Unknown, Some("playlist has no title".into())))?
         .to_owned();
-    let raw = value
-        .get("entries")
-        .and_then(Value::as_array)
+    let entries_raw = raw
+        .entries
+        .as_deref()
         .ok_or_else(|| AppError::new(ErrorCode::Unknown, Some("playlist has no entries".into())))?;
-    if raw.is_empty() || raw.len() > MAX_PLAYLIST_ENTRIES {
+    if entries_raw.is_empty() || entries_raw.len() > MAX_PLAYLIST_ENTRIES {
         return Err(AppError::new(
             ErrorCode::Unknown,
             Some("invalid playlist entry count".into()),
         ));
     }
-    let mut entries = Vec::with_capacity(raw.len());
-    for (index, entry) in raw.iter().enumerate() {
-        if nonempty(entry, "_type") == Some("playlist") {
+    let mut entries = Vec::with_capacity(entries_raw.len());
+    for (index, entry_opt) in entries_raw.iter().enumerate() {
+        let entry = entry_opt.as_ref().ok_or_else(|| {
+            AppError::new(
+                ErrorCode::Unknown,
+                Some(format!("entry {} has no title", index + 1)),
+            )
+        })?;
+        if nonempty_str(&entry.kind) == Some("playlist") {
             return Err(AppError::new(
                 ErrorCode::Unknown,
                 Some(format!("entry {} is a nested playlist", index + 1)),
             ));
         }
-        let title = nonempty(entry, "title")
-            .or_else(|| nonempty(entry, "id"))
+        let title = nonempty_str(&entry.title)
+            .or_else(|| nonempty_str(&entry.id))
             .ok_or_else(|| {
                 AppError::new(
                     ErrorCode::Unknown,
@@ -222,13 +519,14 @@ pub fn parse_playlist_snapshot(json: &[u8]) -> Result<(String, PlaylistSnapshot)
             })?;
         // Flat generic playlists can put the playlist page in webpage_url for every
         // entry. An absolute entry URL is the executable target in that case.
-        let candidate = nonempty(entry, "url")
+        let candidate = nonempty_str(&entry.url)
             .filter(|url| url.starts_with("http://") || url.starts_with("https://"))
-            .or_else(|| nonempty(entry, "webpage_url"))
+            .or_else(|| nonempty_str(&entry.webpage_url))
             .map(str::to_owned)
             .or_else(|| {
-                let key = nonempty(entry, "ie_key").or_else(|| nonempty(entry, "extractor_key"));
-                let id = nonempty(entry, "id")?;
+                let key = nonempty_str(&entry.ie_key)
+                    .or_else(|| nonempty_str(&entry.extractor_key));
+                let id = nonempty_str(&entry.id)?;
                 if matches!(key, Some("Youtube"))
                     && id.len() <= 64
                     && id
@@ -258,6 +556,33 @@ pub fn parse_playlist_snapshot(json: &[u8]) -> Result<(String, PlaylistSnapshot)
     };
     snapshot.validate()?;
     Ok((title, snapshot))
+}
+
+fn parse_playlist_snapshot_classified(
+    json: &[u8],
+    broken: &mut bool,
+) -> Result<(String, PlaylistSnapshot), AppError> {
+    if json.len() > OUTPUT_LIMIT {
+        return Err(AppError::new(
+            ErrorCode::Unknown,
+            Some("playlist JSON is too large".into()),
+        ));
+    }
+    let raw: RawInfo = serde_json::from_slice(json).map_err(|error| {
+        if is_json_syntax_error(&error) {
+            *broken = true;
+        }
+        AppError::new(
+            ErrorCode::Unknown,
+            Some(format!("invalid playlist JSON: {error}")),
+        )
+    })?;
+    parse_raw_playlist_snapshot(&raw)
+}
+
+pub fn parse_playlist_snapshot(json: &[u8]) -> Result<(String, PlaylistSnapshot), AppError> {
+    let mut broken = false;
+    parse_playlist_snapshot_classified(json, &mut broken)
 }
 
 pub(crate) fn reported_site_error(stderr: &[u8]) -> bool {
@@ -361,23 +686,22 @@ pub(super) fn extraction_error(stderr: &[u8], status: Option<i32>) -> AppError {
     AppError::new(code, Some(detail))
 }
 
-fn nonempty<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    value
-        .get(key)?
-        .as_str()
-        .filter(|text| !text.trim().is_empty())
+fn author(raw: &RawInfo) -> String {
+    [
+        &raw.artist,
+        &raw.creator,
+        &raw.uploader,
+        &raw.channel,
+        &raw.uploader_id,
+    ]
+    .into_iter()
+    .find_map(nonempty_str)
+    .unwrap_or("Unknown")
+    .to_owned()
 }
 
-fn author(value: &Value) -> String {
-    ["artist", "creator", "uploader", "channel", "uploader_id"]
-        .into_iter()
-        .find_map(|key| nonempty(value, key))
-        .unwrap_or("Unknown")
-        .to_owned()
-}
-
-fn site(value: &Value, url: &Url) -> String {
-    match nonempty(value, "extractor_key") {
+fn site(raw: &RawInfo, url: &Url) -> String {
+    match nonempty_str(&raw.extractor_key) {
         Some("Youtube" | "YoutubeTab") => "YouTube".into(),
         Some("InternetArchive") => "Internet Archive".into(),
         Some(name) => name.to_owned(),
@@ -385,34 +709,31 @@ fn site(value: &Value, url: &Url) -> String {
     }
 }
 
-fn cover(value: &Value) -> Option<String> {
-    if let Some(image) = nonempty(value, "thumbnail") {
+fn cover_from_fields(
+    thumbnail: &Option<String>,
+    thumbnails: &Option<Vec<Option<RawThumbnail>>>,
+) -> Option<String> {
+    if let Some(image) = nonempty_str(thumbnail) {
         return Some(image.to_owned());
     }
-    value
-        .get("thumbnails")?
-        .as_array()?
+    thumbnails
+        .as_deref()?
         .iter()
         .rev()
-        .find_map(|item| nonempty(item, "url"))
+        .find_map(|item| item.as_ref().and_then(|thumb| nonempty_str(&thumb.url)))
         .map(str::to_owned)
 }
 
-fn video_heights(value: &Value) -> Vec<u32> {
+fn video_heights(formats: Option<&[Option<RawFormat>]>) -> Vec<u32> {
     let mut heights = BTreeSet::new();
-    if let Some(formats) = value.get("formats").and_then(Value::as_array) {
-        for format in formats {
-            if nonempty(format, "vcodec") == Some("none")
-                || nonempty(format, "ext") == Some("mhtml")
+    if let Some(formats) = formats {
+        for format in formats.iter().flatten() {
+            if nonempty_str(&format.vcodec) == Some("none")
+                || nonempty_str(&format.ext) == Some("mhtml")
             {
                 continue;
             }
-            if let Some(height) = format
-                .get("height")
-                .and_then(Value::as_u64)
-                .and_then(|height| u32::try_from(height).ok())
-                .filter(|height| *height > 0)
-            {
+            if let Some(height) = format.height.filter(|height| *height > 0) {
                 heights.insert(height);
             }
         }
@@ -420,8 +741,8 @@ fn video_heights(value: &Value) -> Vec<u32> {
     heights.into_iter().rev().collect()
 }
 
-fn duration_seconds(value: &Value) -> u64 {
-    let Some(duration) = value.get("duration").and_then(Value::as_f64) else {
+fn duration_seconds(duration: Option<f64>) -> u64 {
+    let Some(duration) = duration else {
         return 0;
     };
     if duration.is_finite() && duration > 0.0 {
@@ -431,45 +752,35 @@ fn duration_seconds(value: &Value) -> u64 {
     }
 }
 
-pub fn parse_result(input_url: &str, json: &[u8]) -> Result<AnalyzeResult, AppError> {
-    let url = parsed_url(input_url)?;
-    if json.len() > OUTPUT_LIMIT {
-        return Err(AppError::new(
-            ErrorCode::Unknown,
-            Some(format!("analysis JSON exceeds {OUTPUT_LIMIT} bytes")),
-        ));
-    }
-    let value: Value = serde_json::from_slice(json).map_err(|error| {
-        AppError::new(
-            ErrorCode::Unknown,
-            Some(format!("invalid analysis JSON: {error}")),
-        )
-    })?;
-    let title = nonempty(&value, "title")
+fn parse_raw_result(input_url: &str, url: &Url, raw: &RawInfo) -> Result<AnalyzeResult, AppError> {
+    let title = nonempty_str(&raw.title)
         .ok_or_else(|| AppError::new(ErrorCode::Unknown, Some("analysis has no title".into())))?
         .to_owned();
-    let author = author(&value);
-    let site = site(&value, &url);
-    if nonempty(&value, "_type") == Some("playlist") {
-        let entries = value
-            .get("entries")
-            .and_then(Value::as_array)
-            .ok_or_else(|| {
-                AppError::new(ErrorCode::Unknown, Some("playlist has no entries".into()))
-            })?;
+    let author = author(raw);
+    let site = site(raw, url);
+    if nonempty_str(&raw.kind) == Some("playlist") {
+        let entries = raw.entries.as_deref().ok_or_else(|| {
+            AppError::new(ErrorCode::Unknown, Some("playlist has no entries".into()))
+        })?;
         let item_titles = entries
             .iter()
             .enumerate()
             .map(|(index, entry)| {
-                nonempty(entry, "title")
-                    .or_else(|| nonempty(entry, "id"))
+                entry
+                    .as_ref()
+                    .and_then(|item| nonempty_str(&item.title).or_else(|| nonempty_str(&item.id)))
                     .map(str::to_owned)
                     .unwrap_or_else(|| format!("Item {}", index + 1))
             })
             .collect::<Vec<_>>();
         let item_count = u32::try_from(item_titles.len())
             .map_err(|_| AppError::new(ErrorCode::Unknown, Some("playlist is too large".into())))?;
-        let thumbnail = cover(&value).or_else(|| entries.first().and_then(cover));
+        let thumbnail = cover_from_fields(&raw.thumbnail, &raw.thumbnails).or_else(|| {
+            entries
+                .first()
+                .and_then(|entry| entry.as_ref())
+                .and_then(|entry| cover_from_fields(&entry.thumbnail, &entry.thumbnails))
+        });
         Ok(AnalyzeResult::Playlist {
             url: input_url.to_owned(),
             title,
@@ -479,15 +790,15 @@ pub fn parse_result(input_url: &str, json: &[u8]) -> Result<AnalyzeResult, AppEr
             item_count,
             item_titles,
         })
-    } else if matches!(nonempty(&value, "_type"), None | Some("video")) {
+    } else if matches!(nonempty_str(&raw.kind), None | Some("video")) {
         Ok(AnalyzeResult::Single {
             url: input_url.to_owned(),
             title,
             author,
-            thumbnail: cover(&value),
-            duration_sec: duration_seconds(&value),
+            thumbnail: cover_from_fields(&raw.thumbnail, &raw.thumbnails),
+            duration_sec: duration_seconds(raw.duration),
             site,
-            video_heights: video_heights(&value),
+            video_heights: video_heights(raw.formats.as_deref()),
             audio_output_bitrates: vec![320, 256, 192, 128],
             estimates: None,
         })
@@ -499,10 +810,39 @@ pub fn parse_result(input_url: &str, json: &[u8]) -> Result<AnalyzeResult, AppEr
     }
 }
 
+fn parse_result_classified(
+    input_url: &str,
+    json: &[u8],
+    broken: &mut bool,
+) -> Result<AnalyzeResult, AppError> {
+    let url = parsed_url(input_url)?;
+    if json.len() > OUTPUT_LIMIT {
+        return Err(AppError::new(
+            ErrorCode::Unknown,
+            Some(format!("analysis JSON exceeds {OUTPUT_LIMIT} bytes")),
+        ));
+    }
+    let raw: RawInfo = serde_json::from_slice(json).map_err(|error| {
+        if is_json_syntax_error(&error) {
+            *broken = true;
+        }
+        AppError::new(
+            ErrorCode::Unknown,
+            Some(format!("invalid analysis JSON: {error}")),
+        )
+    })?;
+    parse_raw_result(input_url, &url, &raw)
+}
+
+pub fn parse_result(input_url: &str, json: &[u8]) -> Result<AnalyzeResult, AppError> {
+    let mut broken = false;
+    parse_result_classified(input_url, json, &mut broken)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{json, Value};
     use std::path::PathBuf;
 
     const SINGLE: &[u8] = include_bytes!("../../tests/fixtures/2b/single.json");
@@ -745,5 +1085,35 @@ mod tests {
             next_index: 0,
         };
         assert!(too_many.validate().is_err());
+    }
+
+    #[test]
+    fn single_pass_parser_marks_breakage_only_on_malformed_json() {
+        let mut broken = false;
+        let odd_valid = serde_json::json!({
+            "title": "Sample",
+            "duration": "not-a-number",
+            "formats": [{"height": 360}, {"height": "bad", "vcodec": 42}, null]
+        });
+        let parsed = parse_result_classified(
+            SINGLE_URL,
+            &serde_json::to_vec(&odd_valid).unwrap(),
+            &mut broken,
+        )
+        .unwrap();
+        assert!(!broken);
+        assert_eq!(serde_json::to_value(parsed).unwrap()["videoHeights"], json!([360]));
+
+        let mut broken = false;
+        assert!(parse_result_classified(SINGLE_URL, b"{not json", &mut broken).is_err());
+        assert!(broken);
+
+        let mut broken = false;
+        assert!(parse_result_classified(SINGLE_URL, b"[1, 2]", &mut broken).is_err());
+        assert!(!broken);
+
+        let mut broken = false;
+        assert!(parse_playlist_snapshot_classified(b"{not json", &mut broken).is_err());
+        assert!(broken);
     }
 }

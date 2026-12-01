@@ -165,12 +165,14 @@ export function createDownloadFlowStore(transport: AppTransport) {
     notificationActionId: null,
     setUrl(url) {
       if (get().enqueuing || get().url === url) return
+      if (get().analyzing) transport.cancelAnalysis?.()
       analysisVersion++
       set({ url, step: 'input', analyzing: false, error: null, sharedUrlNotice: false, result: null, selectedQuality: null })
     },
     receiveSharedUrl(url) {
       const trimmed = url.trim()
       if (get().enqueuing || !trimmed) return
+      if (get().analyzing) transport.cancelAnalysis?.()
       analysisVersion++
       set({
         url: trimmed,
@@ -184,6 +186,7 @@ export function createDownloadFlowStore(transport: AppTransport) {
     },
     setFormat(format) {
       if (get().enqueuing || get().format === format) return
+      if (get().analyzing) transport.cancelAnalysis?.()
       analysisVersion++
       set((state) => ({
         format,
@@ -215,6 +218,7 @@ export function createDownloadFlowStore(transport: AppTransport) {
       set({ selectedQuality: quality })
     },
     back() {
+      if (get().analyzing) transport.cancelAnalysis?.()
       analysisVersion++
       set({ step: 'input', analyzing: false, error: null, sharedUrlNotice: false, result: null, selectedQuality: null })
     },

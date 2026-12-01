@@ -287,14 +287,29 @@ pub async fn analyze_url(app: AppHandle, url: String) -> CommandResult<AnalyzeRe
             .resource_dir()
             .map_err(|error| AppError::new(ErrorCode::EngineMissing, Some(error.to_string())))?
             .join("binaries");
+        let active_analysis = app
+            .try_state::<Arc<crate::ActiveAnalysis>>()
+            .map(|state| Arc::clone(state.inner()));
         // yt-dlp and JSON parsing are blocking work. Keep them off Tauri's UI thread.
         let result = tauri::async_runtime::spawn_blocking(move || {
-            let cancel = AtomicBool::new(false);
+            struct AnalysisGuard(Option<(Arc<crate::ActiveAnalysis>, Arc<AtomicBool>)>);
+            impl Drop for AnalysisGuard {
+                fn drop(&mut self) {
+                    if let Some((active, token)) = self.0.take() {
+                        active.finish(&token);
+                    }
+                }
+            }
+            let cancel = active_analysis
+                .as_ref()
+                .map(|active| active.start())
+                .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+            let _guard = AnalysisGuard(active_analysis.map(|active| (active, Arc::clone(&cancel))));
             let (read_lease, _probation_guard, probation) = updater::begin_invocation(&data)
                 .map_err(|reason| AppError::new(ErrorCode::EngineMissing, Some(reason)))?;
             let (first, broken) = analysis::analyze_classified(&paths, &supervisor, &url, &cancel);
             if let Some(version) = probation.as_deref() {
-                if broken {
+                if broken && !cancel.load(std::sync::atomic::Ordering::SeqCst) {
                     drop(read_lease);
                     let write_lease = updater::slot().write().map_err(|_| {
                         AppError::new(
@@ -313,7 +328,9 @@ pub async fn analyze_url(app: AppHandle, url: String) -> CommandResult<AnalyzeRe
                     })?;
                     return analysis::analyze(&paths, &supervisor, &url, &cancel);
                 }
-                let _ = updater::mark_good(&data, version);
+                if !broken && !cancel.load(std::sync::atomic::Ordering::SeqCst) {
+                    let _ = updater::mark_good(&data, version);
+                }
             }
             first
         })

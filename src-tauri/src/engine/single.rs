@@ -5,7 +5,10 @@
 //! owned by 2C-03; this module owns its child tree and its private files.
 
 use super::{
-    analysis::{self, PlaylistEntry},
+    analysis::{
+        self, deserialize_opt_f64, deserialize_opt_string, deserialize_opt_vec,
+        is_json_syntax_error, nonempty_str, PlaylistEntry, RawFormat,
+    },
     process::{RunError, Supervisor},
     EnginePaths,
 };
@@ -14,7 +17,6 @@ use crate::{
     persistence::paths::DownloadPaths,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::{
     ffi::OsString,
     fs::{self, File, OpenOptions},
@@ -190,36 +192,58 @@ fn probe_args(paths: &EnginePaths, request: &DownloadRequest) -> Vec<OsString> {
     args
 }
 
-fn source_from_json(bytes: &[u8]) -> Result<Source, AppError> {
-    let value: Value = serde_json::from_slice(bytes).map_err(|cause| {
+#[derive(Deserialize)]
+struct RawSource {
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    title: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    artist: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    creator: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    uploader: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    author: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    ext: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_f64")]
+    abr: Option<f64>,
+    #[serde(default, deserialize_with = "deserialize_opt_f64")]
+    tbr: Option<f64>,
+    #[serde(default, deserialize_with = "deserialize_opt_vec")]
+    formats: Option<Vec<Option<RawFormat>>>,
+}
+
+fn source_from_json_classified(bytes: &[u8], broken: &mut bool) -> Result<Source, AppError> {
+    let raw: RawSource = serde_json::from_slice(bytes).map_err(|cause| {
+        if is_json_syntax_error(&cause) {
+            *broken = true;
+        }
         error(
             ErrorCode::Unknown,
             format!("invalid source metadata: {cause}"),
         )
     })?;
-    let text = |key: &str| {
-        value
-            .get(key)
-            .and_then(Value::as_str)
-            .filter(|text| !text.trim().is_empty())
-    };
-    let title = text("title").ok_or_else(|| error(ErrorCode::Unknown, "source has no title"))?;
-    let id = text("id").ok_or_else(|| error(ErrorCode::Unknown, "source has no id"))?;
-    let artist = ["artist", "creator", "uploader", "author"]
+    let title =
+        nonempty_str(&raw.title).ok_or_else(|| error(ErrorCode::Unknown, "source has no title"))?;
+    let id = nonempty_str(&raw.id).ok_or_else(|| error(ErrorCode::Unknown, "source has no id"))?;
+    let artist = [&raw.artist, &raw.creator, &raw.uploader, &raw.author]
         .into_iter()
-        .find_map(text)
+        .find_map(nonempty_str)
         .unwrap_or("");
-    let mut heights = value
-        .get("formats")
-        .and_then(Value::as_array)
+    let mut heights = raw
+        .formats
+        .as_deref()
         .into_iter()
         .flatten()
+        .flatten()
         .filter(|format| {
-            format.get("vcodec").and_then(Value::as_str) != Some("none")
-                && format.get("ext").and_then(Value::as_str) != Some("mhtml")
+            nonempty_str(&format.vcodec) != Some("none")
+                && nonempty_str(&format.ext) != Some("mhtml")
         })
-        .filter_map(|format| format.get("height").and_then(Value::as_u64))
-        .filter_map(|height| u32::try_from(height).ok())
+        .filter_map(|format| format.height)
         .filter(|height| *height > 0)
         .collect::<Vec<_>>();
     heights.sort_unstable();
@@ -228,11 +252,8 @@ fn source_from_json(bytes: &[u8]) -> Result<Source, AppError> {
         id: id.into(),
         title: title.into(),
         artist: artist.into(),
-        extension: text("ext").unwrap_or("").into(),
-        bitrate: value
-            .get("abr")
-            .or_else(|| value.get("tbr"))
-            .and_then(Value::as_f64),
+        extension: nonempty_str(&raw.ext).unwrap_or("").into(),
+        bitrate: raw.abr.or(raw.tbr),
         heights,
     })
 }
@@ -990,10 +1011,7 @@ fn run_media_classified(
             *broken = analysis::nonzero_is_breakage(metadata.status.code(), &metadata.stderr);
             return Err(download_failure(&metadata.stderr, metadata.status.code()));
         }
-        if serde_json::from_slice::<serde_json::Value>(&metadata.stdout).is_err() {
-            *broken = true;
-        }
-        let mut source = source_from_json(&metadata.stdout)?;
+        let mut source = source_from_json_classified(&metadata.stdout, broken)?;
         let display_title = crate::format_display_title(Some(&source.artist), &source.title);
         observe(Observation::Title(display_title.clone()));
         let height = match request.quality {
