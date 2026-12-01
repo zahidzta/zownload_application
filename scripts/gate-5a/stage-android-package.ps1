@@ -109,6 +109,17 @@ $runtimeLock = Read-JsonFence $sourcesText 'android-python-runtime-lock'
 
 Assert-True ($runtimeManifest.pythonVersion -ceq '3.14.10' -and $runtimeManifest.abi -ceq 'arm64-v8a') 'The CPython runtime manifest is not the approved Android build.'
 Assert-True ($runtimeManifest.nativeLibraries.Count -gt 0) 'The CPython runtime manifest has no native libraries.'
+
+# OPT-02: CPython links OpenSSL and SQLite through the lib*_python.so copies, so
+# the unversioned libcrypto/libssl/libsqlite3 files are byte-identical duplicates.
+# Older runtime manifests still list them; never stage them in the APK.
+$duplicateNativeNames = @('libcrypto.so', 'libssl.so', 'libsqlite3.so')
+$includedNativeLibraries = @($runtimeManifest.nativeLibraries | Where-Object {
+    $duplicateNativeNames -notcontains $_.path -and $_.path -notmatch '^libsqlite3\.so\.\d+$'
+})
+foreach ($required in @('libcrypto_python.so', 'libssl_python.so', 'libsqlite3_python.so', 'libpython3.14.so', 'libpython3.so')) {
+    Assert-True (@($includedNativeLibraries | Where-Object { $_.path -ceq $required }).Count -eq 1) "The CPython runtime manifest omits $required."
+}
 Assert-True ($runtimeManifest.packages.Count -eq ($runtimeLock.pythonPackages.Count + 2)) 'The CPython package manifest differs from the locked runtime packages.'
 Assert-True ($ffmpegManifest.version -ceq '8.1.3' -and $ffmpegManifest.abi -ceq 'arm64-v8a') 'The FFmpeg manifest is not the approved Android build.'
 Assert-True ($ffmpegManifest.license -ceq 'GPL-2.0-or-later' -and $ffmpegManifest.configuration.gpl) 'The Android FFmpeg GPL posture is missing.'
@@ -193,7 +204,7 @@ if (Test-Path -LiteralPath $stageJni -PathType Container) {
 New-Item -ItemType Directory -Force -Path $stageJni | Out-Null
 Copy-Tree $runtimeAssets $stageAssets
 
-foreach ($native in $runtimeManifest.nativeLibraries) {
+foreach ($native in $includedNativeLibraries) {
     $sourceRelative = $native.path -replace '/', $sep
     $builtPath = Join-Path $runtimeJni $sourceRelative
     Assert-True (Test-Path -LiteralPath $builtPath -PathType Leaf) "Runtime manifest native output is missing: $($native.path)"
@@ -246,7 +257,7 @@ $runtimeHashes = @{}
 foreach ($hash in (Get-ChildItem -LiteralPath @($stageJni, $stageAssets) -Recurse -File | Get-FileHash -Algorithm SHA256)) {
     $runtimeHashes[$hash.Path] = $hash.Hash.ToLowerInvariant()
 }
-foreach ($native in $runtimeManifest.nativeLibraries) {
+foreach ($native in $includedNativeLibraries) {
     $sourceRelative = $native.path -replace '/', $sep
     $builtPath = Join-Path $runtimeJni $sourceRelative
     if ($native.path.Contains('/')) {
@@ -295,6 +306,12 @@ $seenApkPaths = [System.Collections.Generic.HashSet[string]]::new([System.String
 foreach ($file in $stagedFiles) {
     $key = if ($file['archivePath']) { "$($file['apkPath'])!$($file['archivePath'])" } else { [string]$file['apkPath'] }
     Assert-True ($seenApkPaths.Add($key)) "Duplicate APK engine path '$key'."
+}
+foreach ($file in $stagedFiles) {
+    Assert-True (([string]$file['apkPath']) -notmatch '^lib/arm64-v8a/(libcrypto|libssl|libsqlite3)\.so(\.\d+)?$') "Duplicate native library was staged: $($file['apkPath'])"
+}
+foreach ($duplicate in @('libcrypto.so', 'libssl.so', 'libsqlite3.so', 'libsqlite3.so.0')) {
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $stageJni $duplicate))) "Duplicate native library exists in the JNI staging folder: $duplicate"
 }
 $stagedBytes = [long]0
 foreach ($file in $stagedFiles) { $stagedBytes += [long]$file['bytes'] }

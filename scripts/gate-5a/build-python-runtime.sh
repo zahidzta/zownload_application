@@ -411,6 +411,17 @@ fi
 find "$android_package/assets/python-runtime" \( -name '*.so' -o -name '*.so.*' \) -delete
 find "$android_package/assets/python-runtime" -type d -name __pycache__ -prune -exec rm -rf -- {} +
 
+# CPython links OpenSSL and SQLite through the *_python.so copies. The unversioned
+# libcrypto/libssl/libsqlite3 names are byte-identical duplicates (OPT-02), so
+# neither the JNI libraries nor the manifest list them. The DT_NEEDED check below
+# fails the build if any bundled library still needs one of these names.
+duplicate_library_filter=(
+    ! -name 'libcrypto.so'
+    ! -name 'libssl.so'
+    ! -name 'libsqlite3.so'
+    ! -name 'libsqlite3.so.*'
+)
+
 while IFS= read -r -d '' native_file; do
     relative_path="$(python3 - "$native_file" "$packaged_prefix/lib" <<'PY'
 import os
@@ -419,7 +430,7 @@ print(os.path.relpath(sys.argv[1], sys.argv[2]))
 PY
 )"
     install -D -m 755 "$native_file" "$android_package/jniLibs/$abi/$relative_path"
-done < <(find "$packaged_prefix/lib" \( -type f -o -type l \) \( -name '*.so' -o -name '*.so.*' \) -print0)
+done < <(find "$packaged_prefix/lib" -type f \( -name '*.so' -o -name '*.so.*' \) "${duplicate_library_filter[@]}" -print0)
 
 readelf="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
 [[ -x "$readelf" ]] || { echo 'Pinned NDK llvm-readelf is missing.' >&2; exit 1; }
@@ -428,7 +439,7 @@ native_libraries="$task_work_root/native-libraries.tsv"
 declare -A available_libraries=()
 while IFS= read -r -d '' native_file; do
     available_libraries["$(basename "$native_file")"]=1
-done < <(find "$packaged_prefix/lib" \( -type f -o -type l \) \( -name '*.so' -o -name '*.so.*' \) -print0)
+done < <(find "$packaged_prefix/lib" -type f \( -name '*.so' -o -name '*.so.*' \) "${duplicate_library_filter[@]}" -print0)
 
 system_libraries='libandroid.so libc.so libdl.so liblog.so libm.so libz.so libatomic.so libc++_shared.so libjnigraphics.so'
 while IFS= read -r -d '' native_file; do
@@ -450,7 +461,7 @@ PY
 )"
     native_sha="$(sha256sum "$native_file" | awk '{print $1}')"
     printf '%s\t%s\t%s\n' "$relative_path" "$native_sha" "$(tr '\n' ' ' <<< "$needed" | sed 's/[[:space:]]*$//')" >> "$native_libraries"
-done < <(find "$packaged_prefix/lib" -type f \( -name '*.so' -o -name '*.so.*' \) -print0)
+done < <(find "$packaged_prefix/lib" -type f \( -name '*.so' -o -name '*.so.*' \) "${duplicate_library_filter[@]}" -print0)
 
 python3 - "$lock_file" "$package_archive" "$packaged_prefix" "$native_libraries" "$native_output_hashes" "$task_work_root/runtime-manifest.json" "$task_work_root" <<'PY'
 import hashlib
