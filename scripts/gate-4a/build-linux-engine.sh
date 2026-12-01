@@ -49,10 +49,11 @@ fetch_locked() {
   [[ "$(hash_file "$path")" == "$expected" ]] || fail "$name source checksum mismatch"
 }
 
-fetch_locked 'yt-dlp-2026.08.19-linux' \
-  '58162f9bfdc27458ea47bfcb311cf47028f17d8154a8bf7d689861d46399230a' \
-  'https://github.com/yt-dlp/yt-dlp/releases/download/2026.08.19/yt-dlp_linux'
-install -m 0755 "$downloads/yt-dlp-2026.08.19-linux" "$resources/yt-dlp"
+fetch_locked 'yt-dlp_linux.zip' \
+  '32e72032766bef9199d99d15beb69fd52e46df8f8b06f0d8745db59e04d339e9' \
+  'https://github.com/yt-dlp/yt-dlp/releases/download/2026.08.19/yt-dlp_linux.zip'
+rm -f "$resources/yt-dlp"
+install -m 0644 "$downloads/yt-dlp_linux.zip" "$resources/yt-dlp_linux.zip"
 
 bash "$repo_root/scripts/gate-0b/build-quickjs.sh" linux-x64 --verify
 install -m 0755 "$repo_root/work/engine/build/quickjs/linux-x64/qjs" "$resources/qjs"
@@ -188,7 +189,7 @@ rm -f "$resources/ffprobe"
 install -m 0755 "$ffmpeg/ffmpeg" "$resources/ffmpeg"
 echo "Ubuntu: $PRETTY_NAME"
 echo "Compiler: $(gcc-13 --version | head -n 1)"
-echo "yt-dlp SHA-256: $(hash_file "$resources/yt-dlp")"
+echo "yt-dlp_linux.zip SHA-256: $(hash_file "$resources/yt-dlp_linux.zip")"
 echo "QuickJS SHA-256: $(hash_file "$resources/qjs")"
 echo "FFmpeg SHA-256: $(hash_file "$resources/ffmpeg")"
 echo 'MP3, cover-art, and MP4 smoke tests passed.'

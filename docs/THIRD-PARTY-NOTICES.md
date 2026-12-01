@@ -156,8 +156,10 @@ their normalized contents match. The inventory must not be reduced to the
 
 | Artifact | SHA-256 | Embedded `THIRD_PARTY_LICENSES.txt` SHA-256 |
 |---|---|---|
-| `yt-dlp.exe`, Windows x64 | `66674953fe251b89f4d08c5f0e35e0728679bd67ab3d7d05c0562af101dd3e7a` | `5b7bc105c562b81b90d1a2cd5a8cc8b336ee107ae0ae81ce58450cd8b1bc2ad4` |
-| `yt-dlp_linux`, Linux x64 | `58162f9bfdc27458ea47bfcb311cf47028f17d8154a8bf7d689861d46399230a` | `472aefe951c7db35e1657c1d13fd337140511ed6f2b329205105ad441c5a02b7` |
+| `yt-dlp_win.zip`, Windows x64 onedir (v1 desktop, OPT-12) | `30b4c14aafab6082becff7881e41b76df46dc43ea7633479410a91e29da492bf` | Same 45-entry upstream inventory as `yt-dlp.exe` |
+| `yt-dlp_linux.zip`, Linux x64 onedir (v1 desktop, OPT-12) | `32e72032766bef9199d99d15beb69fd52e46df8f8b06f0d8745db59e04d339e9` | Same 45-entry upstream inventory as `yt-dlp_linux` |
+| `yt-dlp.exe`, Windows x64 onefile (0B probe / pre-OPT-12) | `66674953fe251b89f4d08c5f0e35e0728679bd67ab3d7d05c0562af101dd3e7a` | `5b7bc105c562b81b90d1a2cd5a8cc8b336ee107ae0ae81ce58450cd8b1bc2ad4` |
+| `yt-dlp_linux`, Linux x64 onefile (0B probe / pre-OPT-12) | `58162f9bfdc27458ea47bfcb311cf47028f17d8154a8bf7d689861d46399230a` | `472aefe951c7db35e1657c1d13fd337140511ed6f2b329205105ad441c5a02b7` |
 | `yt-dlp_macos`, macOS universal (deferred post-v1) | `0f192b7ec147ab6288885d6351d9ab67367640029b4377576ef46dd79cf7b202` | `472aefe951c7db35e1657c1d13fd337140511ed6f2b329205105ad441c5a02b7` |
 
 The locked `yt-dlp.tar.gz` source is SHA-256
@@ -183,7 +185,7 @@ allows distribution under the dependency-compatible effective license. Ship
 its applicable `COPYING.txt`/exception text and exact source/build revision
 in the compliance bundle, with a source checksum.
 
-**Windows proprietary runtime:** The official `yt-dlp.exe` includes
+**Windows proprietary runtime:** The official `yt-dlp_win.zip` (and `yt-dlp.exe`) includes
 `VCRUNTIME140.dll`, `ucrtbase.dll`, and `api-ms-win-*` forwarder DLLs. These
 follow [Microsoft's Visual C++ runtime terms](https://learn.microsoft.com/cpp/windows/redistributing-visual-cpp-files)
 and [Universal CRT deployment terms](https://learn.microsoft.com/cpp/windows/universal-crt-deployment),

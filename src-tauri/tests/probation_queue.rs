@@ -18,7 +18,8 @@ use zownload_lib::{
 };
 
 fn pinned_baseline_available(resources: &PathBuf) -> bool {
-    resources.is_dir() && std::env::var_os("ZOWNLOAD_TEST_NO_PINNED_ENGINE").is_none()
+    resources.join("yt-dlp_win.zip").is_file()
+        && std::env::var_os("ZOWNLOAD_TEST_NO_PINNED_ENGINE").is_none()
 }
 
 fn fixture() -> (PathBuf, PathBuf, EnginePaths, Arc<Mutex<Database>>) {
@@ -27,9 +28,10 @@ fn fixture() -> (PathBuf, PathBuf, EnginePaths, Arc<Mutex<Database>>) {
     let resources = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/windows-engine");
     let data = root.join("app-data");
     let engine_dir = data.join("engine");
-    fs::create_dir_all(&engine_dir).unwrap();
+    let yt_dlp_dir = engine_dir.join("yt-dlp");
+    fs::create_dir_all(&yt_dlp_dir).unwrap();
     let paths = EnginePaths {
-        yt_dlp: engine_dir.join("yt-dlp.exe"),
+        yt_dlp: yt_dlp_dir.join("yt-dlp.exe"),
         ffmpeg: engine_dir.join("ffmpeg.exe"),
         quickjs: engine_dir.join("qjs.exe"),
     };
@@ -74,11 +76,13 @@ fn main() {
         .success());
     fs::copy(&executable, &paths.yt_dlp).unwrap();
     let hash = format!("{:x}", Sha256::digest(fs::read(&paths.yt_dlp).unwrap()));
+    let tree_hash = zownload_lib::engine::hash_tree(&yt_dlp_dir).unwrap();
     let manifest_path = data.join("engine/engine.json");
     let manifest = serde_json::json!({
         "ytDlp": {
             "version": "2026.10.21", "source": "updated", "state": "probation",
-            "installedAt": "2026-10-29T00:00:00Z", "sha256": hash
+            "installedAt": "2026-10-29T00:00:00Z", "sha256": hash,
+            "treeSha256": tree_hash
         },
         "baselineAppVersion": "0.0.1", "failedVersions": [], "lastUpdateCheck": null
     });

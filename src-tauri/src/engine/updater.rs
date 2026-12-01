@@ -3,9 +3,11 @@
 
 //! Verify the official release checksum before probing or activating yt-dlp.
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use super::{extract_yt_dlp_archive, hash_tree};
 use super::{
-    hash_file, newer, read_manifest, write_manifest, EngineManifest, EnginePaths, BASELINE_HASHES,
-    CANDIDATE_DOWNLOAD_FILENAME, CANDIDATE_FILENAME, YT_DLP_ASSET, YT_DLP_VERSION,
+    hash_file, newer, read_manifest, write_manifest, EngineManifest, EnginePaths, ResourcePaths,
+    BASELINE_HASHES, CANDIDATE_DOWNLOAD_FILENAME, CANDIDATE_FILENAME, YT_DLP_ASSET, YT_DLP_VERSION,
 };
 use crate::contract::{EngineUpdateInfo, EngineUpdateOutcome};
 use reqwest::{blocking::Client, redirect::Policy, Url};
@@ -22,7 +24,7 @@ use std::{
 const OFFICIAL_API: &str = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
 const MAX_RELEASE_JSON: u64 = 128 * 1024;
 const MAX_CHECKSUMS: u64 = 32 * 1024;
-const MAX_EXECUTABLE: u64 = 64 * 1024 * 1024;
+const MAX_EXECUTABLE: u64 = 128 * 1024 * 1024;
 
 static ENGINE_SLOT: OnceLock<RwLock<()>> = OnceLock::new();
 static MANIFEST_SLOT: OnceLock<Mutex<()>> = OnceLock::new();
@@ -342,14 +344,29 @@ impl ReleaseClient {
         fs::create_dir_all(&staging).map_err(|error| error.to_string())?;
         let temporary = staging.join(CANDIDATE_DOWNLOAD_FILENAME);
         let ready = staging.join(CANDIDATE_FILENAME);
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        let probe_dir = staging.join("candidate-probe");
         let result = (|| {
             self.download(&candidate.executable_url, &temporary)?;
             if hash_file(&temporary)? != expected {
                 return Err("release checksum mismatch".into());
             }
             // Never execute an unverified candidate.
-            super::set_executable(&temporary)?;
-            check(&temporary, &candidate.version)?;
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            {
+                if probe_dir.exists() {
+                    remove_dir_after_probe(&probe_dir).map_err(|error| error.to_string())?;
+                }
+                let probe_exe = extract_yt_dlp_archive(&temporary, &probe_dir)?;
+                let probe_res = check(&probe_exe, &candidate.version);
+                let _ = remove_dir_after_probe(&probe_dir);
+                probe_res?;
+            }
+            #[cfg(target_os = "macos")]
+            {
+                super::set_executable(&temporary)?;
+                check(&temporary, &candidate.version)?;
+            }
             if ready.exists() {
                 fs::remove_file(&ready).map_err(|error| error.to_string())?;
             }
@@ -360,6 +377,10 @@ impl ReleaseClient {
         })();
         if result.is_err() {
             let _ = fs::remove_file(&temporary);
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            if probe_dir.exists() {
+                let _ = remove_dir_after_probe(&probe_dir);
+            }
             let mut failed = original_manifest;
             if !failed.failed_versions.contains(&candidate.version) {
                 failed.failed_versions.push(candidate.version.clone());
@@ -456,10 +477,30 @@ pub(super) fn rename_after_probe(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+#[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
+fn remove_dir_after_probe(path: &Path) -> io::Result<()> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match fs::remove_dir_all(path) {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error)
+                if Instant::now() < deadline
+                    && (error.kind() == io::ErrorKind::PermissionDenied
+                        || matches!(error.raw_os_error(), Some(5 | 32))) =>
+            {
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 fn replace_dir(
     data: &Path,
-    source: &EnginePaths,
-    manifest: &EngineManifest,
+    yt_dlp_source: &Path,
+    tools: &EnginePaths,
+    manifest: &mut EngineManifest,
     expected_hash: &str,
     check: impl Fn(&EnginePaths, &str) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -468,13 +509,29 @@ fn replace_dir(
     fs::create_dir(&stage).map_err(|error| error.to_string())?;
     let result = (|| {
         let target = EnginePaths::in_dir(&stage);
-        fs::copy(&source.yt_dlp, &target.yt_dlp).map_err(|error| error.to_string())?;
-        fs::copy(&source.ffmpeg, &target.ffmpeg).map_err(|error| error.to_string())?;
-        fs::copy(&source.quickjs, &target.quickjs).map_err(|error| error.to_string())?;
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            if hash_file(yt_dlp_source)? != expected_hash {
+                return Err("staged engine checksum mismatch".into());
+            }
+            let target_dir = target
+                .yt_dlp_dir()
+                .ok_or("staged yt-dlp directory missing")?;
+            extract_yt_dlp_archive(yt_dlp_source, &target_dir)?;
+            manifest.yt_dlp.tree_sha256 = Some(hash_tree(&target_dir)?);
+        }
         #[cfg(target_os = "macos")]
-        fs::copy(&source.ffprobe, &target.ffprobe).map_err(|error| error.to_string())?;
-        if hash_file(&target.yt_dlp)? != expected_hash
-            || hash_file(&target.ffmpeg)? != BASELINE_HASHES.ffmpeg
+        {
+            fs::copy(yt_dlp_source, &target.yt_dlp).map_err(|error| error.to_string())?;
+            if hash_file(&target.yt_dlp)? != expected_hash {
+                return Err("staged engine checksum mismatch".into());
+            }
+        }
+        fs::copy(&tools.ffmpeg, &target.ffmpeg).map_err(|error| error.to_string())?;
+        fs::copy(&tools.quickjs, &target.quickjs).map_err(|error| error.to_string())?;
+        #[cfg(target_os = "macos")]
+        fs::copy(&tools.ffprobe, &target.ffprobe).map_err(|error| error.to_string())?;
+        if hash_file(&target.ffmpeg)? != BASELINE_HASHES.ffmpeg
             || hash_file(&target.quickjs)? != BASELINE_HASHES.quickjs
         {
             return Err("staged engine checksum mismatch".into());
@@ -492,7 +549,7 @@ fn replace_dir(
         check(&target, &manifest.yt_dlp.version)?;
         let mut file =
             File::create(stage.join("engine.json")).map_err(|error| error.to_string())?;
-        serde_json::to_writer_pretty(&mut file, manifest).map_err(|error| error.to_string())?;
+        serde_json::to_writer_pretty(&mut file, &*manifest).map_err(|error| error.to_string())?;
         file.sync_all().map_err(|error| error.to_string())?;
         drop(file);
         let active = data.join("engine");
@@ -553,16 +610,14 @@ pub(crate) fn activate_pending(data: &Path) -> Result<Option<String>, String> {
     promoted.pending_sha256 = None;
     promoted.reverted_version = None;
     let active = EnginePaths::in_dir(&data.join("engine"));
-    let source = EnginePaths {
-        yt_dlp: candidate,
-        ffmpeg: active.ffmpeg,
-        quickjs: active.quickjs,
-        #[cfg(target_os = "macos")]
-        ffprobe: active.ffprobe,
-    };
-    if let Err(reason) = replace_dir(data, &source, &promoted, &expected, |paths, version| {
-        super::probe_version(&paths.yt_dlp, version)
-    }) {
+    if let Err(reason) = replace_dir(
+        data,
+        &candidate,
+        &active,
+        &mut promoted,
+        &expected,
+        |paths, version| super::probe_version(&paths.yt_dlp, version),
+    ) {
         if reason.contains("version probe") || reason.contains("checksum mismatch") {
             let mut failed = read_manifest(data)?;
             failed.pending_version = None;
@@ -621,8 +676,12 @@ pub(crate) fn restore_baseline_locked(
         return Err("engine probation version changed".into());
     }
     let broken = manifest.yt_dlp.version.clone();
-    let bundled = EnginePaths::in_dir(resources);
-    if hash_file(&bundled.yt_dlp)? != BASELINE_HASHES.yt_dlp {
+    let bundled = ResourcePaths::in_dir(resources);
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    let bundled_yt_dlp = &bundled.yt_dlp_archive;
+    #[cfg(target_os = "macos")]
+    let bundled_yt_dlp = &bundled.yt_dlp;
+    if hash_file(bundled_yt_dlp)? != BASELINE_HASHES.yt_dlp {
         return Err("bundled yt-dlp checksum mismatch".into());
     }
     let active = EnginePaths::in_dir(&data.join("engine"));
@@ -630,21 +689,25 @@ pub(crate) fn restore_baseline_locked(
     manifest.yt_dlp.source = "bundled".into();
     manifest.yt_dlp.state = "good".into();
     manifest.yt_dlp.sha256 = None;
+    manifest.yt_dlp.tree_sha256 = None;
     manifest.reverted_version = Some(broken.clone());
     if !manifest.failed_versions.contains(&broken) {
         manifest.failed_versions.push(broken.clone());
     }
-    let source = EnginePaths {
-        yt_dlp: bundled.yt_dlp,
+    #[cfg(target_os = "macos")]
+    let tools = EnginePaths {
+        yt_dlp: active.yt_dlp,
         ffmpeg: active.ffmpeg,
         quickjs: active.quickjs,
-        #[cfg(target_os = "macos")]
         ffprobe: bundled.ffprobe,
     };
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    let tools = active;
     replace_dir(
         data,
-        &source,
-        &manifest,
+        bundled_yt_dlp,
+        &tools,
+        &mut manifest,
         BASELINE_HASHES.yt_dlp,
         super::health_check,
     )?;
@@ -654,6 +717,8 @@ pub(crate) fn restore_baseline_locked(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    use crate::engine::YT_DLP_DIRNAME;
     use sha2::{Digest, Sha256};
     use std::{
         net::TcpListener,
@@ -742,6 +807,9 @@ mod tests {
 
     #[test]
     fn local_release_is_staged_only_after_exact_checksum() {
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        let executable = super::super::build_test_yt_dlp_zip(b"stub executable bytes", b"runtime");
+        #[cfg(target_os = "macos")]
         let executable = b"stub executable bytes".to_vec();
         let checksum = format!("{:x}", Sha256::digest(&executable));
         let (base, server) = fixture_server(executable.clone(), checksum.clone(), true, 3);
@@ -754,6 +822,9 @@ mod tests {
         assert!(client
             .stage_with(&data, &candidate, |path, version| {
                 assert_eq!(version, "2026.10.21");
+                #[cfg(any(target_os = "windows", target_os = "linux"))]
+                assert_eq!(fs::read(path).unwrap(), b"stub executable bytes");
+                #[cfg(target_os = "macos")]
                 assert_eq!(hash_file(path).unwrap(), checksum);
                 observed.store(true, Ordering::SeqCst);
                 Ok(())
@@ -806,6 +877,9 @@ mod tests {
 
     #[test]
     fn a_failed_release_gets_one_persisted_manual_retry() {
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        let executable = super::super::build_test_yt_dlp_zip(b"stub executable bytes", b"runtime");
+        #[cfg(target_os = "macos")]
         let executable = b"stub executable bytes".to_vec();
         let checksum = format!("{:x}", Sha256::digest(&executable));
         let (base, server) = fixture_server(executable, checksum, true, 3);
@@ -867,6 +941,9 @@ mod tests {
         let client = ReleaseClient::new(&format!("{base}/latest"), false).unwrap();
         assert!(client.latest().is_err());
         server.join().unwrap();
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        let executable = super::super::build_test_yt_dlp_zip(b"not executable", b"runtime");
+        #[cfg(target_os = "macos")]
         let executable = b"not executable".to_vec();
         let checksum = format!("{:x}", Sha256::digest(&executable));
         let (base, server) = fixture_server(executable, checksum, true, 3);
@@ -987,7 +1064,13 @@ mod tests {
         #[cfg(target_os = "macos")]
         let resources =
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/macos-engine");
-        if !resources.join(super::super::YT_DLP_FILENAME).is_file() {
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        let present = resources
+            .join(super::super::YT_DLP_ARCHIVE_FILENAME)
+            .is_file();
+        #[cfg(target_os = "macos")]
+        let present = resources.join(super::super::YT_DLP_FILENAME).is_file();
+        if !present {
             return;
         }
         let data =
@@ -998,18 +1081,42 @@ mod tests {
                 panic!("baseline unavailable: {reason}")
             }
         }
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        let baseline_tree_hash = hash_tree(&data.join("engine").join(YT_DLP_DIRNAME)).unwrap();
         let staging = data.join("engine/staging");
         fs::create_dir_all(&staging).unwrap();
         let source = staging.join("stub.rs");
         fs::write(&source, "// SPDX-License-Identifier: GPL-3.0-or-later\n// SPDX-FileCopyrightText: 2026 zahidzta\nfn main() { if std::env::args().any(|arg| arg == \"--version\") { println!(\"2026.10.21\"); } else { std::process::exit(7); } }\n").unwrap();
         let candidate = staging.join(CANDIDATE_FILENAME);
-        assert!(std::process::Command::new("rustc")
-            .arg(&source)
-            .arg("-o")
-            .arg(&candidate)
-            .status()
-            .unwrap()
-            .success());
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            let stub_exe = staging.join(super::super::YT_DLP_FILENAME);
+            assert!(std::process::Command::new("rustc")
+                .arg(&source)
+                .arg("-o")
+                .arg(&stub_exe)
+                .status()
+                .unwrap()
+                .success());
+            let exe_bytes = fs::read(&stub_exe).unwrap();
+            let _ = fs::remove_file(&stub_exe);
+            let _ = fs::remove_file(&source);
+            fs::write(
+                &candidate,
+                super::super::build_test_yt_dlp_zip(&exe_bytes, b"updated-runtime"),
+            )
+            .unwrap();
+        }
+        #[cfg(target_os = "macos")]
+        {
+            assert!(std::process::Command::new("rustc")
+                .arg(&source)
+                .arg("-o")
+                .arg(&candidate)
+                .status()
+                .unwrap()
+                .success());
+        }
         let mut manifest = read_manifest(&data).unwrap();
         manifest.pending_version = Some("2026.10.26".into());
         manifest.pending_sha256 = Some(hash_file(&candidate).unwrap());
@@ -1017,6 +1124,12 @@ mod tests {
         assert!(activate_pending(&data)
             .unwrap_err()
             .contains("version probe"));
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        assert_eq!(
+            hash_tree(&data.join("engine").join(YT_DLP_DIRNAME)).unwrap(),
+            baseline_tree_hash
+        );
+        #[cfg(target_os = "macos")]
         assert_eq!(
             hash_file(&data.join("engine").join(super::super::YT_DLP_FILENAME)).unwrap(),
             BASELINE_HASHES.yt_dlp
@@ -1046,6 +1159,19 @@ mod tests {
         assert_eq!(promoted.yt_dlp.state, "probation");
         assert_eq!(promoted.yt_dlp.source, "updated");
         assert!(promoted.pending_version.is_none());
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            assert_eq!(promoted.yt_dlp.sha256, manifest.pending_sha256);
+            assert_eq!(
+                promoted.yt_dlp.tree_sha256.as_deref(),
+                Some(
+                    hash_tree(&data.join("engine").join(YT_DLP_DIRNAME))
+                        .unwrap()
+                        .as_str()
+                )
+            );
+        }
+        #[cfg(target_os = "macos")]
         assert_eq!(
             super::super::hash_file(&data.join("engine").join(super::super::YT_DLP_FILENAME))
                 .unwrap(),
@@ -1059,6 +1185,12 @@ mod tests {
         assert_eq!(restored.yt_dlp.source, "bundled");
         assert_eq!(restored.reverted_version.as_deref(), Some("2026.10.21"));
         assert!(restored.failed_versions.contains(&"2026.10.21".into()));
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        assert_eq!(
+            hash_tree(&data.join("engine").join(YT_DLP_DIRNAME)).unwrap(),
+            baseline_tree_hash
+        );
+        #[cfg(target_os = "macos")]
         assert_eq!(
             hash_file(&data.join("engine").join(super::super::YT_DLP_FILENAME)).unwrap(),
             BASELINE_HASHES.yt_dlp

@@ -355,7 +355,7 @@ def build_compliance_bundle(
         },
         "windowsRuntimeEntitlement": {
             "embeddedDlls": ["VCRUNTIME140.dll", "ucrtbase.dll", "api-ms-win-*"],
-            "sourceComponent": "Official yt-dlp.exe 2026.08.19",
+            "sourceComponent": "Official yt-dlp 2026.08.19 (yt-dlp_win.zip)",
             "publicReleaseGate": "Owner legal review and Microsoft VC++/UCRT redistribution entitlement verification required before public v1.0.0",
         },
         "transitiveLicenseAudit": {

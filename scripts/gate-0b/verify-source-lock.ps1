@@ -72,6 +72,13 @@ foreach ($target in @('windowsX64', 'linuxX64', 'macosUniversal')) {
     }
 }
 
+foreach ($target in @('windowsX64', 'linuxX64')) {
+    $archive = $lock.ytDlp.onedirArchives.$target
+    Assert-Lock ($null -ne $archive) "missing yt-dlp onedir archive $target artifact"
+    Assert-Url $archive.url $lock.ytDlp.version "yt-dlp onedir archive $target URL"
+    Assert-Digest $archive.sha256 "yt-dlp onedir archive $target"
+}
+
 Assert-Url $lock.ejs.wheel.url $lock.ejs.version 'ejs wheel URL'
 Assert-Digest $lock.ejs.wheel.sha256 'ejs wheel'
 Assert-Url $lock.ffmpeg.source.signatureUrl $lock.ffmpeg.version 'FFmpeg signature URL'

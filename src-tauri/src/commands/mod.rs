@@ -277,11 +277,8 @@ pub async fn analyze_url(app: AppHandle, url: String) -> CommandResult<AnalyzeRe
             .ok_or_else(|| deferred("desktop process supervisor is unavailable"))?;
         let supervisor = Arc::clone(supervisor.inner());
         let data = paths
-            .yt_dlp
-            .parent()
-            .and_then(std::path::Path::parent)
-            .ok_or_else(|| deferred("desktop engine path is invalid"))?
-            .to_path_buf();
+            .app_data_dir()
+            .ok_or_else(|| deferred("desktop engine path is invalid"))?;
         let resources = app
             .path()
             .resource_dir()
@@ -472,7 +469,8 @@ pub fn enqueue_download(
         let queue = app
             .try_state::<Arc<QueueCoordinator>>()
             .ok_or_else(|| deferred("desktop queue coordinator unavailable"))?;
-        let playlist_snapshot = cached_playlist.map(|(raw_title, _, snapshot)| (raw_title, snapshot));
+        let playlist_snapshot =
+            cached_playlist.map(|(raw_title, _, snapshot)| (raw_title, snapshot));
         return queue.enqueue_with_metadata_and_snapshot(
             request,
             initial_title,
@@ -904,12 +902,16 @@ mod tests {
     #[test]
     fn native_analysis_uses_ready_app_data_paths_and_reports_bootstrap_failure() {
         let paths = EnginePaths {
-            yt_dlp: "C:/AppData/engine/yt-dlp.exe".into(),
+            yt_dlp: "C:/AppData/engine/yt-dlp/yt-dlp.exe".into(),
             ffmpeg: "C:/AppData/engine/ffmpeg.exe".into(),
             quickjs: "C:/AppData/engine/qjs.exe".into(),
         };
         let ready = ready_engine(&EngineStatus::Ready(paths)).unwrap();
-        assert!(ready.yt_dlp.ends_with("engine/yt-dlp.exe"));
+        assert!(ready.yt_dlp.ends_with("engine/yt-dlp/yt-dlp.exe"));
+        assert_eq!(
+            ready.app_data_dir().as_deref(),
+            Some(std::path::Path::new("C:/AppData"))
+        );
         assert!(ready.quickjs.ends_with("engine/qjs.exe"));
         let error =
             ready_engine(&EngineStatus::Unavailable("failed health check".into())).unwrap_err();

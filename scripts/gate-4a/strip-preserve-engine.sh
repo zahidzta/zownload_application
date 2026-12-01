@@ -5,12 +5,13 @@
 set -euo pipefail
 
 # linuxdeploy strips staged AppDir binaries and shared libraries. These engine
-# files are verified data resources copied into app data before execution, and
-# stripping PyInstaller's yt-dlp_linux truncates its appended archive. Preserve
-# their audited bytes while stripping the app binary and bundled libraries.
+# files are verified data resources copied or extracted into app data before
+# execution. Preserve their audited bytes while stripping the app binary and
+# bundled libraries.
 is_protected_engine_path() {
   case "$1" in
     */bundle/appimage/*.AppDir/usr/lib/*/binaries/yt-dlp|\
+    */bundle/appimage/*.AppDir/usr/lib/*/binaries/yt-dlp_linux.zip|\
     */bundle/appimage/*.AppDir/usr/lib/*/binaries/qjs|\
     */bundle/appimage/*.AppDir/usr/lib/*/binaries/ffmpeg|\
     */bundle/appimage/*.AppDir/usr/lib/*/binaries/ffprobe)

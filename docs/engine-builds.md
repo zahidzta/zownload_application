@@ -413,16 +413,16 @@ PATH="/tmp/strip-wrapper:$PATH" \
   npm run tauri -- build --target x86_64-unknown-linux-gnu --bundles appimage,deb
 ```
 
-The script stages the official yt-dlp 2026.08.19 `yt-dlp_linux` executable,
+The script stages the official yt-dlp 2026.08.19 `yt-dlp_linux.zip` onedir archive (OPT-12; replacing the onefile `yt-dlp_linux` binary),
 builds QuickJS 2026-06-04 using the [Gate 0B Linux recipe](../scripts/gate-0b/build-quickjs.sh),
 and builds minimal LGPL FFmpeg 8.1.3 (`ffmpeg` only; `ffprobe` dropped in OPT-06) with LAME 3.100's encoder library and zlib
 1.3.2. All four source URLs and SHA-256 values are in the
 [source lock](engine-sources.md); the script verifies each download before use.
 FFmpeg and zlib have versioned fallback URLs from that lock; a fallback is
 accepted only when it matches the same pinned SHA-256.
-The official yt-dlp executable contains its matching EJS 0.8.0 scripts and
+The official yt-dlp onedir archive contains its matching EJS 0.8.0 scripts and
 the upstream PyInstaller notice. Its upstream release checksum is
-`58162f9bfdc27458ea47bfcb311cf47028f17d8154a8bf7d689861d46399230a`.
+`32e72032766bef9199d99d15beb69fd52e46df8f8b06f0d8745db59e04d339e9`.
 The package run records the actual `qjs` and `ffmpeg` hashes embedded by `build.rs`.
 
 FFmpeg is configured by [`build-linux-engine.sh`](../scripts/gate-4a/build-linux-engine.sh)
@@ -453,15 +453,15 @@ executable copies. It used Ubuntu 24.04.5 LTS and GCC 13.3.0.
 In OPT-07, global `NO_STRIP=true` was replaced by the selective
 [`strip-preserve-engine.sh`](../scripts/gate-4a/strip-preserve-engine.sh) wrapper
 so `linuxdeploy` strips bundled shared libraries while preserving the exact bytes
-of the audited engine resources (especially PyInstaller's `yt-dlp`), and
+of the audited engine resources (historically PyInstaller's `yt-dlp`, now `yt-dlp_linux.zip`), and
 `LDAI_COMP=xz` selects `xz` SquashFS compression for the AppImage. Linuxdeploy also invokes
 `patchelf --set-rpath` on staged ELF files, which changes the engine bytes.
 The [selective wrapper](../scripts/gate-4a/patchelf-preserve-engine.sh) passes
 all normal `patchelf` calls through and skips RPATH changes only for the
 audited engine resources inside the AppImage. These resources run from app
-data after verification, not from the AppImage's executable directory. The
+data after verification and extraction, not from the AppImage's executable directory. The
 package verifier extracts both installers and compares their three engine
-files (`yt-dlp`, `qjs`, `ffmpeg`) byte for byte with the staged inputs.
+resources (`yt-dlp_linux.zip`, `qjs`, `ffmpeg`) byte for byte with the staged inputs (OPT-12).
 
 Linux packages ship the same [third-party notices](THIRD-PARTY-NOTICES.md)
 for yt-dlp/EJS, QuickJS, FFmpeg, LAME, and zlib. Static FFmpeg and LAME
