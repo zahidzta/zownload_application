@@ -236,8 +236,13 @@ jobs:
       - name: Build only unsigned Linux x64 AppImage and Debian packages
         run: |
           printf '%s\n' '{"bundle":{"createUpdaterArtifacts":false}}' > "$RUNNER_TEMP/tauri-pr-build.json"
-          chmod +x scripts/gate-4a/patchelf-preserve-engine.sh
-          PATCHELF="$PWD/scripts/gate-4a/patchelf-preserve-engine.sh" NO_STRIP=true \
+          chmod +x scripts/gate-4a/patchelf-preserve-engine.sh scripts/gate-4a/strip-preserve-engine.sh
+          mkdir -p "$RUNNER_TEMP/strip-wrapper"
+          ln -sf "$PWD/scripts/gate-4a/strip-preserve-engine.sh" "$RUNNER_TEMP/strip-wrapper/strip"
+          PATH="$RUNNER_TEMP/strip-wrapper:$PATH" \
+            STRIP="$PWD/scripts/gate-4a/strip-preserve-engine.sh" \
+            PATCHELF="$PWD/scripts/gate-4a/patchelf-preserve-engine.sh" \
+            LDAI_COMP=xz \
             npm run tauri -- build --target x86_64-unknown-linux-gnu --bundles appimage,deb --config "$RUNNER_TEMP/tauri-pr-build.json"
           python3 scripts/gate-4a/release-linux.py unsigned \
             --config src-tauri/tauri.conf.json \
@@ -305,8 +310,13 @@ jobs:
           rustup toolchain install 1.99.1 --profile minimal
           bash scripts/gate-4a/build-linux-engine.sh --verify
           npm ci
-          chmod +x scripts/gate-4a/patchelf-preserve-engine.sh
-          PATCHELF="$PWD/scripts/gate-4a/patchelf-preserve-engine.sh" NO_STRIP=true \
+          chmod +x scripts/gate-4a/patchelf-preserve-engine.sh scripts/gate-4a/strip-preserve-engine.sh
+          mkdir -p "$RUNNER_TEMP/strip-wrapper"
+          ln -sf "$PWD/scripts/gate-4a/strip-preserve-engine.sh" "$RUNNER_TEMP/strip-wrapper/strip"
+          PATH="$RUNNER_TEMP/strip-wrapper:$PATH" \
+            STRIP="$PWD/scripts/gate-4a/strip-preserve-engine.sh" \
+            PATCHELF="$PWD/scripts/gate-4a/patchelf-preserve-engine.sh" \
+            LDAI_COMP=xz \
             npm run tauri -- build --target x86_64-unknown-linux-gnu --bundles appimage,deb
           python3 scripts/gate-4a/release-linux.py signed \
             --config src-tauri/tauri.conf.json \

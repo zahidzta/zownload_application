@@ -404,7 +404,12 @@ repository root, the release workflow runs:
 ```bash
 bash scripts/gate-4a/build-linux-engine.sh --verify
 npm ci
-PATCHELF="$PWD/scripts/gate-4a/patchelf-preserve-engine.sh" NO_STRIP=true \
+mkdir -p /tmp/strip-wrapper
+ln -sf "$PWD/scripts/gate-4a/strip-preserve-engine.sh" /tmp/strip-wrapper/strip
+PATH="/tmp/strip-wrapper:$PATH" \
+  STRIP="$PWD/scripts/gate-4a/strip-preserve-engine.sh" \
+  PATCHELF="$PWD/scripts/gate-4a/patchelf-preserve-engine.sh" \
+  LDAI_COMP=xz \
   npm run tauri -- build --target x86_64-unknown-linux-gnu --bundles appimage,deb
 ```
 
@@ -443,16 +448,20 @@ unpruned signed-run hashes.
 | `ffprobe` | `3cf692569a96f03a4ff848af639a6142ab32706d336386d4fc0f7646e738bd9d` |
 
 The [signed build](https://github.com/zahidzta/zownload_application/actions/runs/41569451429)
-printed these four hashes and checked both packages contain byte-identical
+printed these four pre-OPT hashes and checked both packages contain byte-identical
 executable copies. It used Ubuntu 24.04.5 LTS and GCC 13.3.0.
-`NO_STRIP=true` disables linuxdeploy's strip pass. Linuxdeploy also invokes
+In OPT-07, global `NO_STRIP=true` was replaced by the selective
+[`strip-preserve-engine.sh`](../scripts/gate-4a/strip-preserve-engine.sh) wrapper
+so `linuxdeploy` strips bundled shared libraries while preserving the exact bytes
+of the audited engine resources (especially PyInstaller's `yt-dlp`), and
+`LDAI_COMP=xz` selects `xz` SquashFS compression for the AppImage. Linuxdeploy also invokes
 `patchelf --set-rpath` on staged ELF files, which changes the engine bytes.
 The [selective wrapper](../scripts/gate-4a/patchelf-preserve-engine.sh) passes
-all normal `patchelf` calls through and skips RPATH changes only for the four
+all normal `patchelf` calls through and skips RPATH changes only for the
 audited engine resources inside the AppImage. These resources run from app
 data after verification, not from the AppImage's executable directory. The
-package verifier extracts both installers and compares their four engine
-files byte for byte with the staged inputs.
+package verifier extracts both installers and compares their three engine
+files (`yt-dlp`, `qjs`, `ffmpeg`) byte for byte with the staged inputs.
 
 Linux packages ship the same [third-party notices](THIRD-PARTY-NOTICES.md)
 for yt-dlp/EJS, QuickJS, FFmpeg, LAME, and zlib. Static FFmpeg and LAME
