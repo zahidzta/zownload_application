@@ -280,6 +280,52 @@ elseif ($Case -eq 'docs') {
     Assert-GitDiffClean
     Write-Output 'PASS: Gate 6B docs verification succeeded.'
 }
+elseif ($Case -eq 'rehearsal') {
+    $tauriConf = Get-Content -LiteralPath (Join-Path $root 'src-tauri\tauri.conf.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    Assert-True ([string]$tauriConf.version -ceq '0.0.5') "Expected tauri.conf.json version 0.0.5, found $($tauriConf.version)."
+
+    $ghExe = 'C:\Program Files\GitHub CLI\gh.exe'
+    Assert-True (Test-Path -LiteralPath $ghExe -PathType Leaf) "GitHub CLI missing at $ghExe"
+
+    $verifyScript = Join-Path $root 'scripts\gate-6b\verify-release.py'
+    $downloadDir = Join-Path $root 'work\gate-6b\rehearsal-0.0.5'
+    $verifyArgs = @(
+        '-B', $verifyScript, 'verify-github',
+        '--tag', 'app-v0.0.5',
+        '--draft-release-id', '462839830',
+        '--version', '0.0.5',
+        '--expected-state', 'prerelease',
+        '--gh-path', $ghExe,
+        '--download-dir', $downloadDir
+    )
+    $apksigner = Join-Path $env:LOCALAPPDATA 'Android\Sdk\build-tools\36.0.0\apksigner.bat'
+    $pinnedJdk = Join-Path $root 'work\android\gate-5a\5a-03-cpython\host-tools\corretto-windows\jdk21.0.11_10'
+    if (Test-Path -LiteralPath (Join-Path $pinnedJdk 'bin\java.exe') -PathType Leaf) {
+        $env:JAVA_HOME = (Resolve-Path -LiteralPath $pinnedJdk).Path
+        $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
+    }
+    if ((Test-Path -LiteralPath $apksigner -PathType Leaf) -and $env:JAVA_HOME -and (Test-Path -LiteralPath (Join-Path $env:JAVA_HOME 'bin\java.exe') -PathType Leaf)) {
+        $verifyArgs += @('--apksigner', $apksigner)
+    }
+    & $pythonExe @verifyArgs
+    Assert-True ($LASTEXITCODE -eq 0) 'verify-release.py verify-github failed for app-v0.0.5.'
+
+    $complianceDir = Join-Path $root 'work\gate-6b\compliance-v0.0.5'
+    if (Test-Path -LiteralPath $complianceDir -PathType Container) {
+        & $pythonExe -B (Join-Path $root 'scripts\gate-6b\build-compliance-bundle.py') verify --dir $complianceDir
+        Assert-True ($LASTEXITCODE -eq 0) 'Local compliance-v0.0.5 SHA256SUMS verification failed.'
+    }
+
+    $evidencePath = Join-Path $root 'docs\gates\evidence\6b\6b-06-rehearsal-release.md'
+    $evidenceText = Get-Content -LiteralPath $evidencePath -Raw -Encoding UTF8
+    foreach ($runId in @('46340691555', '46345789250', '46348855545', '46341809854')) {
+        Assert-True ($evidenceText.Contains($runId)) "6b-06-rehearsal-release.md is missing CI run ID $runId."
+    }
+
+    Assert-MarkdownLinks -Files @($evidencePath)
+    Assert-GitDiffClean
+    Write-Output 'PASS: Gate 6B rehearsal verification succeeded.'
+}
 else {
     throw "Verification case '$Case' is not implemented yet in scripts/gate-6b/verify.ps1."
 }
