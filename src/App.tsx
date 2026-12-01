@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 zahidzta
 
 import { AppShellView } from './components/AppShell'
+import { CompletedDownloadToast } from './components/CompletedDownloadToast'
 import { HeaderView } from './components/Header'
 import { InputCard, type DownloadFlowStore } from './components/InputCard'
 import { NotificationCard } from './components/NotificationCard'
@@ -77,7 +78,7 @@ function ConnectedSyncAlerts({ locale, flowStore }: { locale: Locale; flowStore:
   return (
     <>
       {syncError && (
-        <div className="mx-auto w-full max-w-[86.25rem] px-shell-inline pt-card xl:px-0">
+        <div className="mx-auto w-full max-w-[75rem] px-shell-inline pt-card xl:px-0">
           <div role="alert" className="rounded-control border border-red-400 bg-card p-4 text-small text-red-400">
             {t(locale, 'activity.syncError')}
             <button type="button" className="ml-3 min-h-11 underline" onClick={() => { void flowStore.getState().retryActivity() }}>
@@ -87,7 +88,7 @@ function ConnectedSyncAlerts({ locale, flowStore }: { locale: Locale; flowStore:
         </div>
       )}
       {actionError && (
-        <div className="mx-auto w-full max-w-[86.25rem] px-shell-inline pt-card xl:px-0">
+        <div className="mx-auto w-full max-w-[75rem] px-shell-inline pt-card xl:px-0">
           <p role="alert" className="rounded-control border border-danger bg-card p-4 text-small text-danger">
             {t(locale, 'activity.actionError')}
           </p>
@@ -116,6 +117,11 @@ function ConnectedNotificationCard({ locale, flowStore }: { locale: Locale; flow
     <NotificationCard locale={locale} notifications={notifications} busyId={notificationActionId}
       onDismiss={onDismiss} />
   )
+}
+
+function ConnectedCompletedToast({ locale, flowStore }: { locale: Locale; flowStore: DownloadFlowStore }) {
+  const notice = useStore(flowStore, (state) => state.completedNotice)
+  return <CompletedDownloadToast locale={locale} notice={notice} />
 }
 
 export function AppView({ locale, page, onBack, onGoHome, onToggleLocale, onOpenSettings, flowStore = appFlowStore,
@@ -244,6 +250,7 @@ export function AppView({ locale, page, onBack, onGoHome, onToggleLocale, onOpen
       {page === 'settings' && <SettingsShell locale={locale} onBack={onBack} flowStore={flowStore}
         onChangeLanguage={(language) => { if (language !== locale) onToggleLocale() }}
         isAndroid={isAndroid} pickFolder={pickFolder} openExternalUrl={openExternalUrl} />}
+      <ConnectedCompletedToast locale={locale} flowStore={flowStore} />
       <ConnectedNotificationCard locale={locale} flowStore={flowStore} />
     </>
   )

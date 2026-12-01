@@ -34,9 +34,9 @@ export const NotificationCard = memo(function NotificationCard({ locale, notific
 
   return (
     <Card ref={cardRef} title={t(locale, 'notifications.title')} tabIndex={-1}
-      className="notification-toast rounded-card border border-border bg-card p-4 lg:p-5"
+      className="notification-toast rounded-card border border-border bg-card p-3.5 lg:p-4"
       headingClassName="text-card-title font-medium text-text">
-      <ul className="mt-3 mb-0 space-y-3 p-0">
+      <ul className="mt-2 mb-0 space-y-2 p-0">
         {notifications.map((note) => {
           const title = note.title ?? t(locale, 'notifications.untitled')
           const summary = /^playlist_summary:(\d+):(\d+)$/.exec(note.error.detail ?? '')

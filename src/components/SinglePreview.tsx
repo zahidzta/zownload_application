@@ -56,7 +56,7 @@ export const SinglePreview = memo(function SinglePreview({ locale, result, flowS
         type="button"
         onClick={back}
         disabled={enqueuing}
-        className="-mt-3 mb-1 inline-flex min-h-11 items-center gap-2 text-body text-text hover:text-text-strong disabled:opacity-50 lg:-mt-2 lg:mb-2"
+        className="-mt-2 mb-1 inline-flex min-h-11 items-center gap-1.5 text-small text-text hover:text-text-strong disabled:opacity-50 lg:-mt-1 lg:mb-1.5 lg:text-body"
       >
         <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5 fill-none stroke-current stroke-2">
           <path d="m12 5-7 7 7 7M5 12h14" strokeLinecap="round" strokeLinejoin="round" />
@@ -64,35 +64,35 @@ export const SinglePreview = memo(function SinglePreview({ locale, result, flowS
         {t(locale, 'download.back')}
       </button>
       <section aria-labelledby={titleId} className="min-w-0 overflow-hidden rounded-card border border-border bg-field">
-        <div className="flex min-w-0 gap-5 p-5 lg:gap-6 lg:p-6">
+        <div className="flex min-w-0 gap-3.5 p-3.5 lg:gap-4 lg:p-4">
           {result.thumbnail ? (
-            <img src={result.thumbnail} alt="" referrerPolicy="no-referrer" className="size-[5.75rem] shrink-0 rounded-control bg-canvas object-cover lg:size-[7.5rem]" />
+            <img src={result.thumbnail} alt="" referrerPolicy="no-referrer" className="size-[4.25rem] shrink-0 rounded-control bg-canvas object-cover lg:size-[5.25rem]" />
           ) : (
             <div role="img" aria-label={t(locale, 'download.thumbnailUnavailable')}
-              className="flex size-[5.75rem] shrink-0 items-center justify-center rounded-control bg-canvas p-2 text-center text-small text-text-muted lg:size-[7.5rem]">
+              className="flex size-[4.25rem] shrink-0 items-center justify-center rounded-control bg-canvas p-2 text-center text-small text-text-muted lg:size-[5.25rem]">
               {t(locale, 'download.thumbnailUnavailable')}
             </div>
           )}
           <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="min-w-0 wrap-break-word text-[1.375rem] leading-tight font-semibold text-text-strong lg:text-[1.875rem]">{result.title}</h2>
-            <p className="mt-1 mb-2 min-w-0 wrap-break-word text-small text-text lg:mt-3 lg:mb-3 lg:text-body">{result.author}</p>
+            <h2 id={titleId} className="min-w-0 wrap-break-word text-[1rem] leading-tight font-semibold text-text-strong lg:text-[1.25rem]">{result.title}</h2>
+            <p className="mt-1 mb-1.5 min-w-0 wrap-break-word text-small text-text lg:mt-1.5 lg:mb-2">{result.author}</p>
             <div className="flex min-w-0 flex-wrap gap-2">
-              <span className="inline-flex min-h-7 items-center gap-1.5 rounded-full bg-border px-2.5 text-small text-text-strong"
+              <span className="inline-flex min-h-6 items-center gap-1.5 rounded-full bg-border px-2 text-small text-text-strong"
                 aria-label={`${t(locale, 'download.duration')}: ${durationLabel(result.durationSec)}`}>
                 <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4 fill-none stroke-current stroke-[1.7]">
                   <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" strokeLinecap="round" />
                 </svg>
                 {durationLabel(result.durationSec)}
               </span>
-              <span className="inline-flex min-h-7 min-w-0 items-center gap-1.5 rounded-full bg-border px-2.5 text-small text-text-strong"
+              <span className="inline-flex min-h-6 min-w-0 items-center gap-1.5 rounded-full bg-border px-2 text-small text-text-strong"
                 aria-label={`${t(locale, 'download.site')}: ${result.site}`}>
                 {result.site}
               </span>
             </div>
           </div>
         </div>
-        <div className="flex min-w-0 flex-col gap-2 border-t border-border px-5 py-4 lg:flex-row lg:items-end lg:justify-between lg:gap-4 lg:p-6">
-          <div className="min-w-0 lg:w-[20rem] lg:max-w-[calc(100%-12rem)]">
+        <div className="flex min-w-0 flex-col gap-2 border-t border-border px-3.5 py-3 lg:flex-row lg:items-end lg:justify-between lg:gap-3 lg:p-4">
+          <div className="min-w-0 lg:w-[15rem] lg:max-w-[calc(100%-9.5rem)]">
             <label htmlFor={qualityId} className="mb-2 block text-small font-medium text-text">
               {t(locale, 'download.quality')}
               {format === 'mp3' && <span className="ml-2 font-normal text-text-muted">({t(locale, 'download.requestedMaximum')})</span>}
@@ -106,7 +106,7 @@ export const SinglePreview = memo(function SinglePreview({ locale, result, flowS
                   selectQuality(format === 'mp3' ? { type: 'audio', bitrate: number } : { type: 'video', height: number })
                 }}
                 disabled={enqueuing || qualities.length === 0}
-                className="min-h-11 w-full min-w-0 appearance-none rounded-control border border-border bg-field px-4 pr-10 text-body text-text-strong disabled:opacity-50 lg:min-h-12"
+                className="min-h-11 w-full min-w-0 appearance-none rounded-control border border-border bg-field px-3 pr-9 text-small text-text-strong disabled:opacity-50 lg:text-body"
               >
                 {qualities.length === 0 && <option value="">{t(locale, 'download.quality')}</option>}
                 {qualities.map((quality) => {
@@ -125,7 +125,7 @@ export const SinglePreview = memo(function SinglePreview({ locale, result, flowS
             type="button"
             onClick={() => { void enqueue() }}
             disabled={enqueuing || !selectedQuality}
-            className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-control bg-primary px-4 text-body font-semibold text-white disabled:cursor-not-allowed disabled:bg-primary-disabled disabled:text-primary-disabled-text lg:min-h-12 lg:w-fit lg:min-w-[10.75rem] lg:px-5"
+            className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-control bg-primary px-4 text-body font-semibold text-white disabled:cursor-not-allowed disabled:bg-primary-disabled disabled:text-primary-disabled-text lg:w-fit lg:min-w-[8.5rem] lg:px-4"
           >
             <svg aria-hidden="true" viewBox="0 0 24 24" className="size-5 fill-none stroke-current stroke-2">
               <path d="M12 3v12m0 0 4-4m-4 4-4-4M4 16v4h16v-4" strokeLinecap="round" strokeLinejoin="round" />

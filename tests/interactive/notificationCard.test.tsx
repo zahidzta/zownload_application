@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 zahidzta
 
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { AppView } from '../../src/App'
 import { NotificationCard } from '../../src/components/NotificationCard'
 import { createDownloadFlowStore } from '../../src/state/downloadFlow'
@@ -122,4 +122,93 @@ test('dismissal waits for success, preserves a failed notification, and restores
   expect(flowStore.getState().notifications).toEqual([])
   expect(id).toBeTruthy()
   view.unmount()
+})
+
+async function flushAsync() {
+  for (let i = 0; i < 6; i++) {
+    await Promise.resolve()
+  }
+}
+
+test('completed download alert shows for 3 seconds only on new successful completions', async () => {
+  const storage = createMemoryMockStorage()
+  const seedClock = createManualSimulatorClock()
+  const seedTransport = createSimulatorTransport({ storage, clock: seedClock })
+  await seedTransport.call('enqueue_download', { request })
+  seedClock.advanceBy(8000)
+
+  const clock = createManualSimulatorClock()
+  const transport = createSimulatorTransport({ storage, clock })
+  const flowStore = createDownloadFlowStore(transport)
+
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    const view = render(<AppView {...viewProps} locale="en" flowStore={flowStore} />)
+    await act(flushAsync)
+    expect(flowStore.getState().historyEntries).toHaveLength(1)
+    // Pre-existing history at startup must not trigger the completion alert.
+    expect(screen.queryByRole('status')).toBeNull()
+
+    await act(async () => {
+      await transport.call('enqueue_download', { request })
+      clock.advanceBy(8000)
+      await flushAsync()
+    })
+
+    const status = screen.getByRole('status')
+    expect(status.className).toContain('completed-toast')
+    expect(status.className).toContain('border-selection-border')
+    expect(status.className).toContain('text-accent-text')
+    expect(status.textContent).toContain('Download complete')
+    expect(status.textContent).toContain('10號風...')
+
+    view.rerender(<AppView {...viewProps} locale="es" flowStore={flowStore} />)
+    expect(screen.getByRole('status').textContent).toContain('Descarga completada')
+
+    act(() => {
+      vi.advanceTimersByTime(2999)
+    })
+    expect(screen.getByRole('status')).not.toBeNull()
+
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(screen.queryByRole('status')).toBeNull()
+
+    // Deleting and clearing history must not trigger a completion alert.
+    const entryId = flowStore.getState().historyEntries[0].id
+    await act(async () => {
+      await flowStore.getState().deleteHistoryEntry(entryId)
+      await flushAsync()
+    })
+    expect(screen.queryByRole('status')).toBeNull()
+    await act(async () => {
+      await flowStore.getState().clearHistory()
+      await flushAsync()
+    })
+    expect(screen.queryByRole('status')).toBeNull()
+    view.unmount()
+
+    // A terminal failure must not trigger the completion alert.
+    const failedClock = createManualSimulatorClock()
+    const failedTransport = createSimulatorTransport({
+      clock: failedClock,
+      outcomes: { [analysisUrls.playlist]: 'failed' },
+    })
+    const failedStore = createDownloadFlowStore(failedTransport)
+    const failedView = render(<AppView {...viewProps} locale="en" flowStore={failedStore} />)
+    await act(flushAsync)
+    await act(async () => {
+      await failedTransport.call('enqueue_download', {
+        request: { url: analysisUrls.playlist, format: 'mp4', quality: { type: 'max' }, isPlaylist: true },
+      })
+      failedClock.advanceBy(12000)
+      await flushAsync()
+    })
+    expect(screen.getByRole('region', { name: 'Download errors' })).not.toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
+    failedView.unmount()
+  } finally {
+    vi.useRealTimers()
+  }
 })

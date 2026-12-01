@@ -7,6 +7,13 @@ import type { AppTransport, Unsubscribe } from '../transport/types'
 
 export type DownloadStep = 'input' | 'download'
 
+export const COMPLETED_NOTICE_DURATION_MS = 3000
+
+export interface CompletedDownloadNotice {
+  id: number
+  title: string | null
+}
+
 export interface DownloadFlowState {
   step: DownloadStep
   url: string
@@ -20,6 +27,7 @@ export interface DownloadFlowState {
   queueItems: QueueItem[]
   historyEntries: HistoryEntry[]
   notifications: ErrorNotification[]
+  completedNotice: CompletedDownloadNotice | null
   settings: Settings | null
   engineInfo: EngineUpdateInfo | null
   engineBusy: 'checking' | 'updating' | null
@@ -107,8 +115,28 @@ export function createDownloadFlowStore(transport: AppTransport) {
   let notificationRead = 0
   let settingsRead = 0
   let settingsWrite: Promise<unknown> = Promise.resolve()
+  let historyLoaded = false
+  let knownHistoryIds = new Set<number>()
+  let completedNoticeTimer: ReturnType<typeof setTimeout> | null = null
 
-  return createStore<DownloadFlowState>()((set, get) => ({
+  function clearCompletedNoticeTimer() {
+    if (completedNoticeTimer !== null) {
+      clearTimeout(completedNoticeTimer)
+      completedNoticeTimer = null
+    }
+  }
+
+  return createStore<DownloadFlowState>()((set, get) => {
+    function showCompletedNotice(entry: HistoryEntry) {
+      clearCompletedNoticeTimer()
+      set({ completedNotice: { id: entry.id, title: entry.title ?? entry.request.url } })
+      completedNoticeTimer = setTimeout(() => {
+        completedNoticeTimer = null
+        set((state) => (state.completedNotice?.id === entry.id ? { completedNotice: null } : state))
+      }, COMPLETED_NOTICE_DURATION_MS)
+    }
+
+    return {
     step: 'input',
     url: '',
     format: 'mp3',
@@ -121,6 +149,7 @@ export function createDownloadFlowStore(transport: AppTransport) {
     queueItems: [],
     historyEntries: [],
     notifications: [],
+    completedNotice: null,
     settings: null,
     engineInfo: null,
     engineBusy: null,
@@ -329,7 +358,11 @@ export function createDownloadFlowStore(transport: AppTransport) {
         const entries = await transport.call('get_history', {})
         if (read !== historyRead) return
         if (epoch !== historyEpoch) return get().refreshHistory()
+        const newlyCompleted = historyLoaded ? entries.find((entry) => !knownHistoryIds.has(entry.id)) : undefined
+        historyLoaded = true
+        knownHistoryIds = new Set(entries.map((entry) => entry.id))
         set({ historyEntries: entries })
+        if (newlyCompleted) showCompletedNotice(newlyCompleted)
       } catch (reason) {
         if (read === historyRead) set({ syncError: appError(reason) })
       }
@@ -504,11 +537,12 @@ export function createDownloadFlowStore(transport: AppTransport) {
         connectionVersion++
         disconnectors.forEach((off) => off())
         disconnectors = []
+        clearCompletedNoticeTimer()
         queueRead++
         historyRead++
         notificationRead++
         settingsRead++
       }
     },
-  }))
+  }})
 }

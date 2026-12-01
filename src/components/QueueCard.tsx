@@ -25,7 +25,7 @@ function ProgressBar({ value, label }: { value: number; label: string }) {
   const current = percent(value)
   return (
     <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={current}
-      className="queue-progress mt-2 h-2.5 overflow-hidden rounded-full bg-border">
+      className="queue-progress mt-1.5 h-2 overflow-hidden rounded-full bg-border">
       <div className="h-full rounded-full bg-primary" style={{ width: `${current}%` }} />
     </div>
   )
@@ -49,10 +49,19 @@ const QueueRow = memo(function QueueRow({ item, locale, busy, onPause, onResume,
   const value = progress.kind === 'single' ? progress.percent : progress.currentPercent
   const statusKey = `queue.${item.status}` as const
   return (
-    <li className="min-w-0 list-none border-t border-border pt-3 first:border-t-0 first:pt-0">
-      <p className="m-0 min-w-0 wrap-break-word text-body font-medium text-text-strong">{title}</p>
-      <div className="mt-1 flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 text-small">
-        <span className={paused ? 'font-medium text-text-strong' : 'text-text'}>{t(locale, statusKey)}</span>
+    <li className="min-w-0 list-none border-t border-border pt-2.5 first:border-t-0 first:pt-0">
+      <p className="m-0 min-w-0 wrap-break-word text-small font-medium text-text-strong">{title}</p>
+      <div className="mt-1 flex min-w-0 flex-wrap items-center justify-between gap-x-2 text-small">
+        <span className={paused ? 'font-medium text-text-strong' : 'inline-flex items-center gap-1.5 text-text'}>
+          {t(locale, statusKey)}
+          {item.status === 'analyzing' && (
+            <span
+              aria-hidden="true"
+              data-analyzing-spinner="true"
+              className="inline-block size-3.5 shrink-0 animate-spin rounded-full border-2 border-[rgba(80,162,255,0.3)] border-t-accent-text"
+            />
+          )}
+        </span>
         <span className="font-medium text-text-strong">
           {progress.kind === 'single' ? `${percent(progress.percent)}%` : `${progress.done}/${progress.total}`}
         </span>
@@ -66,7 +75,7 @@ const QueueRow = memo(function QueueRow({ item, locale, busy, onPause, onResume,
         </p>
       )}
       {!paused && <ProgressBar value={value} label={t(locale, 'queue.progressFor').replace('{title}', title)} />}
-      <div className="mt-2 flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+      <div className="mt-1 flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
         <Button label={canResume ? t(locale, 'queue.continue') : t(locale, 'queue.stop')}
           onClick={() => { if (canResume) onResume?.(item.id); else onPause?.(item.id) }}
           disabled={busy || (!canPause && !canResume) || (canPause && !onPause) || (canResume && !onResume)}
@@ -101,10 +110,10 @@ export const QueueCard = memo(function QueueCard({ locale, items, busyId = null,
 
   return (
     <Card ref={cardRef} title={t(locale, 'queue.title')} tabIndex={-1}
-      className="rounded-card border border-border bg-card p-4 lg:min-h-[6.375rem] lg:p-5"
+      className="rounded-card border border-border bg-card p-3.5 lg:min-h-[4.75rem] lg:p-3.5"
       headingClassName="text-card-title font-medium text-text">
-      {items.length === 0 ? <p className="mt-2 mb-0 text-body text-text">{t(locale, 'queue.empty')}</p> : (
-        <ul className="mt-3 mb-0 space-y-4 p-0">
+      {items.length === 0 ? <p className="mt-2 mb-0 text-small text-text">{t(locale, 'queue.empty')}</p> : (
+        <ul className="mt-2.5 mb-0 space-y-3 p-0">
           {items.map((item) => (
             <QueueRow key={item.id} item={item} locale={locale} busy={busy}
               onPause={onPause} onResume={onResume} onCancel={cancelHandler} />
