@@ -6,15 +6,17 @@
 
 use crate::contract::AppUpdateInfo;
 use serde::{Deserialize, Serialize};
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, not(target_os = "android"))))]
 use std::io::Read;
 #[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
+#[cfg(any(target_os = "windows", target_os = "linux", all(test, not(target_os = "android"))))]
+use std::time::Duration;
 use std::{
     fs::{self, File},
     io::Write,
     path::Path,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Manager};
 #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -179,7 +181,7 @@ fn validate_github_asset_url(
     Ok(())
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, not(target_os = "android"))))]
 fn fetch_latest_github_release(api_url: &str) -> Result<GithubRelease, String> {
     const MAX_RESPONSE: u64 = 512 * 1024;
     let client = reqwest::blocking::Client::builder()
@@ -342,7 +344,7 @@ fn select_newer_apk_asset(
     select_apk_asset(release).map(Some)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "android")))]
 fn fetch_latest_apk_from(api_url: &str) -> Result<(String, String), String> {
     let release = fetch_latest_github_release(api_url)?;
     select_apk_asset(&release)
@@ -844,6 +846,7 @@ mod tests {
         .is_err());
     }
 
+    #[cfg(not(target_os = "android"))]
     #[test]
     fn android_loopback_release_api_fetches_and_validates_apk_json() {
         use std::io::{Read, Write};

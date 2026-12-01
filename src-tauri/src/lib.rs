@@ -8,6 +8,7 @@ pub mod android_contract;
 #[path = "engine/android_queue.rs"]
 #[allow(dead_code)]
 pub(crate) mod android_queue;
+#[cfg(test)]
 pub mod android_spike;
 #[cfg(any(test, target_os = "android"))]
 #[path = "engine/android_zip.rs"]
