@@ -113,11 +113,39 @@ install -m 0644 "$zlib/libz.a" "$deps/lib/libz.a"
 
 (
   cd "$ffmpeg"
-  ./configure --target-os=linux --arch=x86_64 --cc=gcc-13 --cxx=g++-13 \
-    --ar=ar --ranlib=ranlib --nm=nm --strip=strip --pkg-config=false \
-    --disable-autodetect --disable-x86asm --disable-ffplay --disable-doc --disable-debug \
-    --disable-gpl --disable-nonfree --disable-version3 --enable-static --disable-shared \
-    --enable-libmp3lame --enable-zlib \
+  ffmpeg_options=(
+    --target-os=linux --arch=x86_64 --cc=gcc-13 --cxx=g++-13
+    --ar=ar --ranlib=ranlib --nm=nm --strip=strip --pkg-config=false
+    --disable-autodetect --disable-x86asm --disable-network --disable-doc --disable-debug
+    --disable-programs --disable-everything --enable-ffmpeg --enable-small
+    --disable-gpl --disable-nonfree --disable-version3 --enable-static --disable-shared
+    --enable-avdevice --enable-avfilter --enable-swresample --enable-swscale
+    --enable-libmp3lame --enable-zlib
+    --enable-protocol=file --enable-protocol=pipe --enable-protocol=concat
+    --enable-indev=lavfi
+  )
+  for demuxer in aac avi concat ffmetadata flac flv image2 image2pipe jpeg_pipe matroska mov mp3 mpegts m4v ogg png_pipe wav webp_pipe; do
+    ffmpeg_options+=("--enable-demuxer=$demuxer")
+  done
+  for muxer in ffmetadata image2 matroska mov mp3 mp4 null webm; do
+    ffmpeg_options+=("--enable-muxer=$muxer")
+  done
+  for decoder in aac alac av1 flac h264 hevc mjpeg mp3 mpeg4 opus pcm_f32le pcm_s16le pcm_s24le pcm_s32le pcm_u8 png vorbis vp8 vp9 webp wrapped_avframe; do
+    ffmpeg_options+=("--enable-decoder=$decoder")
+  done
+  for encoder in aac libmp3lame mjpeg mpeg4 png; do
+    ffmpeg_options+=("--enable-encoder=$encoder")
+  done
+  for parser in aac av1 flac h264 hevc mjpeg mpegaudio mpeg4video opus png vorbis vp8 vp9 webp; do
+    ffmpeg_options+=("--enable-parser=$parser")
+  done
+  for bsf in aac_adtstoasc extract_extradata h264_mp4toannexb hevc_mp4toannexb vp9_superframe; do
+    ffmpeg_options+=("--enable-bsf=$bsf")
+  done
+  for filter in aformat anull anullsrc aresample color format null scale sine testsrc2 volume; do
+    ffmpeg_options+=("--enable-filter=$filter")
+  done
+  ./configure "${ffmpeg_options[@]}" \
     --extra-cflags="-I$deps/include" --extra-ldflags="-L$deps/lib" \
     > "$build_root/ffmpeg-configure.log" 2>&1 || { tail -n 50 "$build_root/ffmpeg-configure.log"; fail 'FFmpeg configure failed'; }
   for macro in CONFIG_GPL CONFIG_NONFREE CONFIG_VERSION3; do
@@ -128,14 +156,12 @@ install -m 0644 "$zlib/libz.a" "$deps/lib/libz.a"
     CONFIG_SCALE_FILTER CONFIG_MP3_MUXER CONFIG_MOV_MUXER CONFIG_MP4_MUXER; do
     grep -Eq "^#define $macro 1$" config_components.h || fail "required FFmpeg feature is missing: $macro"
   done
-  for macro in CONFIG_FFMPEG CONFIG_FFPROBE; do
-    grep -Eq "^#define $macro 1$" config.h || fail "required FFmpeg tool is missing: $macro"
-  done
-  make -j2 V=1 ffmpeg ffprobe > "$build_root/ffmpeg-build.log" 2>&1 || { tail -n 50 "$build_root/ffmpeg-build.log"; fail 'FFmpeg build failed'; }
+  grep -Eq '^#define CONFIG_FFMPEG 1$' config.h || fail 'required FFmpeg tool is missing: CONFIG_FFMPEG'
+  make -j2 V=1 ffmpeg > "$build_root/ffmpeg-build.log" 2>&1 || { tail -n 50 "$build_root/ffmpeg-build.log"; fail 'FFmpeg build failed'; }
 )
 
+strip --strip-unneeded "$ffmpeg/ffmpeg"
 "$ffmpeg/ffmpeg" -version | head -n 1 | grep -F 'ffmpeg version 8.1.3' >/dev/null || fail 'FFmpeg version check failed'
-"$ffmpeg/ffprobe" -version | head -n 1 | grep -F 'ffprobe version 8.1.3' >/dev/null || fail 'ffprobe version check failed'
 buildconf="$($ffmpeg/ffmpeg -buildconf)"
 if grep -Eq -- '--enable-(gpl|nonfree|version3)( |$)' <<< "$buildconf"; then fail 'forbidden FFmpeg license option is enabled'; fi
 
@@ -143,21 +169,26 @@ smoke="$(mktemp -d "$build_root/smoke.XXXXXX")"
 trap 'rm -rf -- "$smoke"' EXIT
 "$ffmpeg/ffmpeg" -nostdin -v error -f lavfi -i 'sine=frequency=1000:duration=1' \
   -c:a libmp3lame -b:a 128k -y "$smoke/sample.mp3"
-mp3_codec="$("$ffmpeg/ffprobe" -v error -select_streams a:0 -show_entries stream=codec_name -of default=noprint_wrappers=1:nokey=1 "$smoke/sample.mp3")"
-[[ "$mp3_codec" == mp3 ]] || fail 'LAME MP3 smoke test failed'
+"$ffmpeg/ffmpeg" -nostdin -v error -f lavfi -i 'color=c=blue:s=32x32:d=0.04' \
+  -frames:v 1 -y "$smoke/cover.png"
+"$ffmpeg/ffmpeg" -nostdin -v error -i "$smoke/sample.mp3" -i "$smoke/cover.png" \
+  -map 0:a:0 -map 1:v:0 -c:a copy -c:v mjpeg -id3v2_version 3 -disposition:v:0 attached_pic \
+  -y "$smoke/sample-cover.mp3"
+mp3_inspect="$("$ffmpeg/ffmpeg" -nostdin -hide_banner -i "$smoke/sample-cover.mp3" 2>&1 || true)"
+grep -Eq 'Audio:[[:space:]]*mp3\b' <<< "$mp3_inspect" || fail 'LAME MP3 smoke test failed'
+grep -Eq 'Video:[[:space:]]*mjpeg\b' <<< "$mp3_inspect" || fail 'MP3 cover embed smoke test failed'
 "$ffmpeg/ffmpeg" -nostdin -v error -f lavfi -i 'color=c=black:s=64x64:d=1' \
-  -f lavfi -i 'anullsrc=r=44100:cl=stereo' -shortest -c:v mpeg4 -pix_fmt yuv420p \
+  -f lavfi -i 'anullsrc=r=44100:cl=stereo' -shortest -vf 'scale=-2:32' -c:v mpeg4 -pix_fmt yuv420p \
   -c:a aac -y "$smoke/sample.mp4"
-mp4_codecs="$("$ffmpeg/ffprobe" -v error -show_entries stream=codec_name -of csv=p=0 "$smoke/sample.mp4")"
-grep -qx 'mpeg4' <<< "$mp4_codecs" || fail 'MP4 video smoke test failed'
-grep -qx 'aac' <<< "$mp4_codecs" || fail 'AAC audio smoke test failed'
+mp4_inspect="$("$ffmpeg/ffmpeg" -nostdin -hide_banner -i "$smoke/sample.mp4" 2>&1 || true)"
+grep -Eq 'Video:[[:space:]]*mpeg4\b' <<< "$mp4_inspect" || fail 'MP4 video smoke test failed'
+grep -Eq 'Audio:[[:space:]]*aac\b' <<< "$mp4_inspect" || fail 'AAC audio smoke test failed'
 
+rm -f "$resources/ffprobe"
 install -m 0755 "$ffmpeg/ffmpeg" "$resources/ffmpeg"
-install -m 0755 "$ffmpeg/ffprobe" "$resources/ffprobe"
 echo "Ubuntu: $PRETTY_NAME"
 echo "Compiler: $(gcc-13 --version | head -n 1)"
 echo "yt-dlp SHA-256: $(hash_file "$resources/yt-dlp")"
 echo "QuickJS SHA-256: $(hash_file "$resources/qjs")"
 echo "FFmpeg SHA-256: $(hash_file "$resources/ffmpeg")"
-echo "ffprobe SHA-256: $(hash_file "$resources/ffprobe")"
-echo 'MP3 and MP4 smoke tests passed.'
+echo 'MP3, cover-art, and MP4 smoke tests passed.'

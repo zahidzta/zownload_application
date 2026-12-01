@@ -7,7 +7,7 @@ const WINDOWS_ENGINE_HASHES: [(&str, &str, &str); 2] = [
     (
         "ffmpeg.exe",
         "ZOWNLOAD_BASELINE_FFMPEG_SHA256",
-        "fa050630ddf5b7c3303d8dab5e5a42e7023547fb78ec9b90b5be0a4f788a7e66",
+        "085792ff4ca417fc5b97a182b7cbe5164f4d40d03db8cd28a2ff8dd468474cdc",
     ),
     (
         "qjs.exe",

@@ -32,7 +32,7 @@ dependency audit manifests, and `SHA256SUMS.txt`.
 
 | Component and effective license | Gate 0B Windows x64 artifact SHA-256 | Source SHA-256 and notice text |
 |---|---|---|
-| FFmpeg 8.1.3, LGPL-2.1-or-later | `ffmpeg.exe` `fa050630ddf5b7c3303d8dab5e5a42e7023547fb78ec9b90b5be0a4f788a7e66`; `ffprobe.exe` `bf44a50347aaba3e433c34c8c881d67eeaca41001577482ce3ba69b780824ec7` | `ffmpeg-8.1.3.tar.xz` `7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3`; ship `LICENSE.md`, `COPYING.LGPLv2.1` and source notices. |
+| FFmpeg 8.1.3, LGPL-2.1-or-later | OPT-06 minimal Windows `ffmpeg.exe` (`5,220,352` bytes) `085792ff4ca417fc5b97a182b7cbe5164f4d40d03db8cd28a2ff8dd468474cdc` (pre-OPT Gate 0B `ffmpeg.exe` was `fa050630ddf5b7c3303d8dab5e5a42e7023547fb78ec9b90b5be0a4f788a7e66`; `ffprobe` is no longer shipped on v1 targets) | `ffmpeg-8.1.3.tar.xz` `7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3`; ship `LICENSE.md`, `COPYING.LGPLv2.1` and source notices. |
 | LAME 3.100 encoder, GNU Library GPL-2.0-or-later | Statically linked into those executables; 0B-11 `libmp3lame.a` was `4f8170f664a4afc01a3f7bb60432543a0bb8a1238f380de415ec0fbfd735318c` | `lame-3.100.tar.gz` `ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e`; ship `COPYING`, `LICENSE`, and encoder source headers. |
 | zlib 1.3.2, Zlib license | Statically linked; 0B-11 `libz.a` was `e480ab641a60b9d3b8e3e577290e15556572da6e08b67d255ba8a61ce4947957` | `zlib-1.3.2.tar.gz` `bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16`; ship root `LICENSE`. |
 | Statically linked MinGW-w64 runtime, permissive terms with notice conditions | Included in the Windows QuickJS and FFmpeg outputs | w64devkit 2.10.1 archive `add1edf984ce4d473cfeb7c52e0ab38db73a855bba6c7f564d5e16648eb2896a`; ship `COPYING.MinGW-w64-runtime.txt`, SHA-256 `ecff91ddb5799c8b79a4bdb576921b9c3e2989783fd1944527e8eb9b41a5ff5f`. |
@@ -50,7 +50,7 @@ object files or another LGPL-compliant relinking method in its
 `compliance-v<version>` bundle. Each platform build records its own binary
 hashes, library inventories, and relinking materials.
 
-Gate 4A's Linux `ffmpeg` and `ffprobe` use the same locked FFmpeg 8.1.3,
+Gate 4A's Linux `ffmpeg` (with `ffprobe` dropped in OPT-06 and `--disable-everything --enable-small` matching Windows) uses the same locked FFmpeg 8.1.3,
 encoder-only LAME 3.100, and zlib 1.3.2 sources. Their
 [Linux build record](engine-builds.md#4a-04--linux-x64-package-engine-recipe)
 gives the exact configuration and checks, and the
@@ -136,7 +136,7 @@ and verbatim root `LICENSE`. No source patch was applied.
 
 | Target | `qjs` SHA-256 | Build configuration and evidence |
 |---|---|---|
-| Windows x64 | `bec67f8f87fa22958d3ab8be5508088116b8bff90032323d82c94545e1698b83` | [`build-quickjs.ps1`](../scripts/gate-0b/build-quickjs.ps1), [evidence](gates/evidence/0b/quickjs-windows.txt); ship MinGW-w64 notice above. |
+| Windows x64 | `54c14e5daf8165ced474a1e19b7be6e38d56e3d94412867ea6651a1c7cbc074b` | [`build-quickjs.ps1`](../scripts/gate-0b/build-quickjs.ps1) (OPT-04 stripped, `807,424` bytes); pre-OPT [evidence](gates/evidence/0b/quickjs-windows.txt); ship MinGW-w64 notice above. |
 | Linux x64 | `50263177cb921024aabc0807a31d71be7fa3c22f0c5824c3c6a2d1cf920f300c` | [`build-quickjs.sh`](../scripts/gate-0b/build-quickjs.sh), [evidence](gates/evidence/0b/quickjs-linux.txt). |
 | macOS x64 (deferred post-v1) | `554102a8a9c0d0c5e24cd138ad7a790f330fd926310c01009265589a446ef90a` | Same script, [evidence](gates/evidence/0b/quickjs-macos-x64.txt); deferred out of v1 on 2026-11-29. |
 | macOS arm64 (deferred post-v1) | `fba79a316a53ed58a17709a39c173218f8bc825831094b6033ce0510a713bb43` | Same script, [evidence](gates/evidence/0b/quickjs-macos-arm64.txt); deferred out of v1 on 2026-11-29. |

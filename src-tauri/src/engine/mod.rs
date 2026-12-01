@@ -29,9 +29,7 @@ const QUICKJS_HASH: &str = env!("ZOWNLOAD_BASELINE_QUICKJS_SHA256");
 #[cfg(target_os = "linux")]
 const YT_DLP_HASH: &str = "58162f9bfdc27458ea47bfcb311cf47028f17d8154a8bf7d689861d46399230a";
 #[cfg(target_os = "linux")]
-const FFMPEG_HASH: &str = "9cf7a8b7c78c09d74491cc8d601f88acae33ac50c3f6bbbf86b2b9b5b2fdac38";
-#[cfg(target_os = "linux")]
-const FFPROBE_HASH: &str = "3cf692569a96f03a4ff848af639a6142ab32706d336386d4fc0f7646e738bd9d";
+const FFMPEG_HASH: &str = env!("ZOWNLOAD_BASELINE_FFMPEG_SHA256");
 #[cfg(target_os = "linux")]
 const QUICKJS_HASH: &str = env!("ZOWNLOAD_BASELINE_QUICKJS_SHA256");
 #[cfg(target_os = "macos")]
@@ -58,7 +56,7 @@ pub(crate) const YT_DLP_FILENAME: &str = "yt-dlp";
 const FFMPEG_FILENAME: &str = "ffmpeg.exe";
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const FFMPEG_FILENAME: &str = "ffmpeg";
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 const FFPROBE_FILENAME: &str = "ffprobe";
 #[cfg(target_os = "windows")]
 const QUICKJS_FILENAME: &str = "qjs.exe";
@@ -77,7 +75,7 @@ struct Hashes<'a> {
     yt_dlp: &'a str,
     ffmpeg: &'a str,
     quickjs: &'a str,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(target_os = "macos")]
     ffprobe: &'a str,
 }
 
@@ -85,7 +83,7 @@ const BASELINE_HASHES: Hashes<'static> = Hashes {
     yt_dlp: YT_DLP_HASH,
     ffmpeg: FFMPEG_HASH,
     quickjs: QUICKJS_HASH,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(target_os = "macos")]
     ffprobe: FFPROBE_HASH,
 };
 
@@ -100,7 +98,7 @@ pub struct EnginePaths {
     pub yt_dlp: PathBuf,
     pub ffmpeg: PathBuf,
     pub quickjs: PathBuf,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(target_os = "macos")]
     pub ffprobe: PathBuf,
 }
 
@@ -110,12 +108,12 @@ impl EnginePaths {
             yt_dlp: dir.join(YT_DLP_FILENAME),
             ffmpeg: dir.join(FFMPEG_FILENAME),
             quickjs: dir.join(QUICKJS_FILENAME),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(target_os = "macos")]
             ffprobe: dir.join(FFPROBE_FILENAME),
         }
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     fn entries<'a>(&'a self, hashes: &'a Hashes<'_>) -> [(&'a Path, &'a str); 3] {
         [
             (&self.yt_dlp, hashes.yt_dlp),
@@ -124,7 +122,7 @@ impl EnginePaths {
         ]
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(target_os = "macos")]
     fn entries<'a>(&'a self, hashes: &'a Hashes<'_>) -> [(&'a Path, &'a str); 4] {
         [
             (&self.yt_dlp, hashes.yt_dlp),
@@ -249,7 +247,7 @@ fn health_check(paths: &EnginePaths, version: &str) -> Result<(), String> {
         &["-e", "print('quickjs-ready')"],
         "quickjs-ready",
     )?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(target_os = "macos")]
     probe(&paths.ffprobe, &["-version"], "ffprobe version 8.1.3")?;
     Ok(())
 }
@@ -297,11 +295,11 @@ fn active_is_healthy(
         && hash_file(&paths.ffmpeg).is_ok_and(|hash| hash == hashes.ffmpeg)
         && hash_file(&paths.quickjs).is_ok_and(|hash| hash == hashes.quickjs)
         && {
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(target_os = "macos")]
             {
                 hash_file(&paths.ffprobe).is_ok_and(|hash| hash == hashes.ffprobe)
             }
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
             {
                 true
             }
@@ -552,14 +550,14 @@ mod tests {
             fs::write(&files.yt_dlp, b"yt-dlp stub").unwrap();
             fs::write(&files.ffmpeg, b"ffmpeg stub").unwrap();
             fs::write(&files.quickjs, b"quickjs stub").unwrap();
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(target_os = "macos")]
             fs::write(&files.ffprobe, b"ffprobe stub").unwrap();
             let hashes = vec![
                 hash_file(&files.yt_dlp).unwrap(),
                 hash_file(&files.ffmpeg).unwrap(),
                 hash_file(&files.quickjs).unwrap(),
             ];
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(target_os = "macos")]
             let hashes = {
                 let mut hashes = hashes;
                 hashes.push(hash_file(&files.ffprobe).unwrap());
@@ -578,7 +576,7 @@ mod tests {
                 yt_dlp: &self.hashes[0],
                 ffmpeg: &self.hashes[1],
                 quickjs: &self.hashes[2],
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(target_os = "macos")]
                 ffprobe: &self.hashes[3],
             }
         }
@@ -652,6 +650,7 @@ mod tests {
             for path in [&paths.yt_dlp, &paths.ffmpeg, &paths.quickjs] {
                 assert_ne!(fs::metadata(path).unwrap().permissions().mode() & 0o111, 0);
             }
+            #[cfg(target_os = "macos")]
             assert_ne!(
                 fs::metadata(&paths.ffprobe).unwrap().permissions().mode() & 0o111,
                 0
@@ -792,7 +791,7 @@ mod tests {
         fs::write(&resources.quickjs, b"new quickjs").unwrap();
         fixture.hashes[1] = hash_file(&resources.ffmpeg).unwrap();
         fixture.hashes[2] = hash_file(&resources.quickjs).unwrap();
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(target_os = "macos")]
         {
             fs::write(&resources.ffprobe, b"new ffprobe").unwrap();
             fixture.hashes[3] = hash_file(&resources.ffprobe).unwrap();
@@ -801,7 +800,7 @@ mod tests {
         assert_eq!(fs::read(&paths.yt_dlp).unwrap(), b"updated yt-dlp stub");
         assert_eq!(fs::read(&paths.ffmpeg).unwrap(), b"new ffmpeg");
         assert_eq!(fs::read(&paths.quickjs).unwrap(), b"new quickjs");
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(target_os = "macos")]
         assert_eq!(fs::read(&paths.ffprobe).unwrap(), b"new ffprobe");
     }
 
@@ -922,7 +921,7 @@ mod tests {
                 assert!(paths.yt_dlp.starts_with(&data));
                 assert!(paths.ffmpeg.starts_with(&data));
                 assert!(paths.quickjs.starts_with(&data));
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(target_os = "macos")]
                 assert!(paths.ffprobe.starts_with(&data));
                 verify_files(&paths, &BASELINE_HASHES).unwrap();
             }

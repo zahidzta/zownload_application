@@ -329,7 +329,6 @@ foreach ($file in Get-ChildItem -LiteralPath $resolvedStagedTree -Recurse -File)
 
 Add-PackageFile $quickJsPath 'jniLibs/arm64-v8a/libqjs.so' 'lib/arm64-v8a/libqjs.so' 'QuickJS' $stagedFiles
 Add-PackageFile (Join-Path $ffmpegDir 'ffmpeg') 'jniLibs/arm64-v8a/libffmpeg.so' 'lib/arm64-v8a/libffmpeg.so' 'FFmpeg 8.1.3' $stagedFiles
-Add-PackageFile (Join-Path $ffmpegDir 'ffprobe') 'jniLibs/arm64-v8a/libffprobe.so' 'lib/arm64-v8a/libffprobe.so' 'FFmpeg 8.1.3' $stagedFiles
 
 $seenApkPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 foreach ($file in $stagedFiles) {

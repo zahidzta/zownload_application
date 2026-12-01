@@ -11,8 +11,7 @@ if [[ $# -eq 3 && "$1" == --set-rpath ]]; then
   case "$3" in
     */bundle/appimage/*.AppDir/usr/lib/*/binaries/yt-dlp|\
     */bundle/appimage/*.AppDir/usr/lib/*/binaries/qjs|\
-    */bundle/appimage/*.AppDir/usr/lib/*/binaries/ffmpeg|\
-    */bundle/appimage/*.AppDir/usr/lib/*/binaries/ffprobe)
+    */bundle/appimage/*.AppDir/usr/lib/*/binaries/ffmpeg)
       exit 0
       ;;
   esac

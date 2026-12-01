@@ -22,7 +22,6 @@ internal class BundledEnginePackage(private val context: Context) : AndroidEngin
     private lateinit var pythonLibrary: File
     private lateinit var quickJs: File
     private lateinit var ffmpeg: File
-    private lateinit var ffprobe: File
     private lateinit var runner: File
     private lateinit var versions: JSONObject
     private var ytDlpOverlay = ""
@@ -42,7 +41,6 @@ internal class BundledEnginePackage(private val context: Context) : AndroidEngin
             pythonLibrary = findNativeLibrary(nativeDirectory) { it.name == "libpython3.so" }
             quickJs = findNativeLibrary(nativeDirectory) { it.name == "libqjs.so" }
             ffmpeg = findNativeLibrary(nativeDirectory) { it.name == "libffmpeg.so" }
-            ffprobe = findNativeLibrary(nativeDirectory) { it.name == "libffprobe.so" }
             validateStagedPackage()
 
             val activeOverlay = AndroidEngineUpdater.activeArchive(context)
@@ -162,7 +160,6 @@ internal class BundledEnginePackage(private val context: Context) : AndroidEngin
         requestFile.writeText(
             request.put("pythonHome", runtimeRoot.absolutePath)
                 .put("ffmpegPath", ffmpeg.absolutePath)
-                .put("ffprobePath", ffprobe.absolutePath)
                 .put("quickJsPath", quickJs.absolutePath)
                 .put("ytDlpOverlay", ytDlpOverlay)
                 .toString(),
@@ -322,7 +319,7 @@ internal class BundledEnginePackage(private val context: Context) : AndroidEngin
     }
 
     private fun validateStagedPackage() {
-        val expected = listOf(pythonLibrary, quickJs, ffmpeg, ffprobe)
+        val expected = listOf(pythonLibrary, quickJs, ffmpeg)
         if (expected.any { !it.isFile || !it.canRead() }) {
             throw EngineBridgeException("engine_missing", "The staged Android engine package is incomplete")
         }

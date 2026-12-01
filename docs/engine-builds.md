@@ -301,12 +301,11 @@ inspects the static archive and rejects GPL decoder objects. Only LAME's
 excluded. Their headers and static archives are copied to the recipe's
 `deps/include` and `deps/lib` directories.
 
-With `D` equal to the shell path of the recipe's `deps` directory, the FFmpeg
-configuration is exactly:
-
-```text
-./configure --target-os=mingw32 --arch=x86_64 --cc=gcc.exe --cxx=g++.exe --ar=ar.exe --ranlib=ranlib.exe --nm=nm.exe --strip=strip.exe --pkg-config=false --disable-autodetect --disable-x86asm --disable-ffplay --disable-doc --disable-debug --enable-static --disable-shared --enable-libmp3lame --enable-zlib --extra-cflags="-I$D/include" --extra-ldflags="-L$D/lib"
-```
+With `D` equal to the shell path of the recipe's `deps` directory, FFmpeg is
+configured as a minimal LGPL binary using `--disable-programs --disable-everything --enable-ffmpeg --enable-small`
+alongside `--disable-autodetect --disable-x86asm --disable-network --disable-doc --disable-debug --enable-static --disable-shared --enable-avdevice --enable-avfilter --enable-swresample --enable-swscale --enable-libmp3lame --enable-zlib`
+and the explicit demuxer/muxer/decoder/encoder/parser/bsf/filter allowlist in
+[`scripts/gate-0b/build-ffmpeg.ps1`](../scripts/gate-0b/build-ffmpeg.ps1) (OPT-06).
 
 The script sets `PATH` to the pinned w64devkit `bin` for each configure/build
 step. `--disable-x86asm` removes an unpinned NASM requirement;
@@ -324,13 +323,14 @@ the explicit LAME and zlib header/link probes still must pass.
 
 The configure probe must report `License: LGPL version 2.1 or later` and enable
 the LAME MP3 encoder, native AAC encoder, MP3/MOV/MP4 muxers, PNG decoder,
-MJPEG encoder, image scale filter, `swscale`, `ffmpeg` and `ffprobe`. PNG plus
-zlib decodes the locked fixture's artwork; MJPEG encodes its JPEG cover. Full
+MJPEG encoder, image scale filter, `swscale`, and `ffmpeg` (`ffprobe` is not
+built or shipped). PNG plus
+zlib decodes artwork; MJPEG encodes its JPEG cover. Full
 logs, static libraries and configured source stay ignored under the recipe
 directory. 0B-12 completes the redistribution license inventory and relinking
 plan.
 
-## 0B-11 — Windows x64 FFmpeg and ffprobe build
+## 0B-11 — Windows x64 FFmpeg build
 
 From the repository root, with the locked archives and pinned w64devkit already
 installed, run the complete fresh-extraction recipe:
@@ -340,16 +340,17 @@ powershell -NoProfile -File scripts/gate-0b/build-ffmpeg.ps1 -Verify
 ```
 
 `-Verify` repeats the 0B-10 source, signature, toolchain and configuration
-checks, then uses `make.exe -j2 V=1 ffmpeg.exe ffprobe.exe` with the pinned w64devkit
-tools. The complete compiler output stays in the ignored
-`work/engine/build/ffmpeg/windows-x64/recipe/ffmpeg-build.log`. The two built
-executables and short smoke outputs stay in the ignored extracted FFmpeg
+checks, then uses `make.exe -j2 V=1 ffmpeg.exe` with the pinned w64devkit
+tools and runs `strip.exe --strip-unneeded ffmpeg.exe`. The complete compiler output stays in the ignored
+`work/engine/build/ffmpeg/windows-x64/recipe/ffmpeg-build.log`. The built
+executable (OPT-06: 5,220,352 bytes, SHA-256 `085792ff4ca417fc5b97a182b7cbe5164f4d40d03db8cd28a2ff8dd468474cdc`) and short smoke outputs stay in the ignored extracted FFmpeg
 directory; none is committed as a prebuilt binary.
 
-The verification checks both binaries' version, build configuration and
+The verification checks `ffmpeg.exe`'s version, build configuration and
 reported LGPL license. It lists enabled MP3/AAC/JPEG encoders, PNG decoder,
 MP3/MOV/MP4 muxers and image scaling, then actually encodes a short MP3 with
-LAME and an MP4 with native AAC. `ffprobe` confirms the output codecs.
+LAME, embeds a PNG cover as MJPEG, and encodes a scaled MP4 with native AAC;
+`ffmpeg.exe -hide_banner -i` inspects the output streams.
 Pinned `objdump.exe -p` lists each executable's PE DLL imports, including any
 runtime dependency introduced by the static LAME or zlib linkage. The binary
 hashes, version lines, import lists and smoke results are recorded in
@@ -409,7 +410,7 @@ PATCHELF="$PWD/scripts/gate-4a/patchelf-preserve-engine.sh" NO_STRIP=true \
 
 The script stages the official yt-dlp 2026.08.19 `yt-dlp_linux` executable,
 builds QuickJS 2026-06-04 using the [Gate 0B Linux recipe](../scripts/gate-0b/build-quickjs.sh),
-and builds FFmpeg/ffprobe 8.1.3 with LAME 3.100's encoder library and zlib
+and builds minimal LGPL FFmpeg 8.1.3 (`ffmpeg` only; `ffprobe` dropped in OPT-06) with LAME 3.100's encoder library and zlib
 1.3.2. All four source URLs and SHA-256 values are in the
 [source lock](engine-sources.md); the script verifies each download before use.
 FFmpeg and zlib have versioned fallback URLs from that lock; a fallback is
@@ -417,23 +418,22 @@ accepted only when it matches the same pinned SHA-256.
 The official yt-dlp executable contains its matching EJS 0.8.0 scripts and
 the upstream PyInstaller notice. Its upstream release checksum is
 `58162f9bfdc27458ea47bfcb311cf47028f17d8154a8bf7d689861d46399230a`.
-The pinned Gate 0B Linux QuickJS build hash is
-`50263177cb921024aabc0807a31d71be7fa3c22f0c5824c3c6a2d1cf920f300c`;
-the package run records the hash of the copy actually bundled.
+The package run records the actual `qjs` and `ffmpeg` hashes embedded by `build.rs`.
 
 FFmpeg is configured by [`build-linux-engine.sh`](../scripts/gate-4a/build-linux-engine.sh)
 with `--target-os=linux --arch=x86_64`, GCC/G++ 13, `--pkg-config=false`,
-`--disable-autodetect`, `--disable-x86asm`, `--disable-ffplay`,
-`--disable-doc`, `--disable-debug`, `--enable-static`, `--disable-shared`,
-`--enable-libmp3lame`, and `--enable-zlib`. It explicitly sets
+`--disable-autodetect`, `--disable-x86asm`, `--disable-network`, `--disable-doc`, `--disable-debug`,
+`--disable-programs`, `--disable-everything`, `--enable-ffmpeg`, `--enable-small`,
+`--enable-static`, `--disable-shared`, `--enable-libmp3lame`, `--enable-zlib`, and the
+explicit codec/muxer/filter allowlist (OPT-06). It explicitly sets
 `--disable-gpl --disable-nonfree --disable-version3`; the generated
 `CONFIG_GPL`, `CONFIG_NONFREE`, and `CONFIG_VERSION3` must each be `0` and
 FFmpeg must report LGPL-2.1-or-later. The recipe checks LAME decoder objects
-are absent, required MP3/MP4 features are present, and locally generated MP3
-and MP4 files probe correctly. The complete configure and link commands are
+are absent, required MP3/MP4 features are present, and locally generated MP3+cover
+and MP4 files inspect cleanly via `ffmpeg -hide_banner -i`. The complete configure and link commands are
 retained in ignored `work/engine/build/ffmpeg/linux-x64/` during the build.
-Gate 4A's [package evidence](gates/evidence/4a/4a-04.md) records the exact
-bundled engine and installer hashes from the signed run.
+Gate 4A's pre-OPT [package evidence](gates/evidence/4a/4a-04.md) records the earlier
+unpruned signed-run hashes.
 
 | Linux x64 engine resource | Signed-run SHA-256 |
 |---|---|
@@ -618,10 +618,11 @@ configuration or ELF dependencies.
 The build recipe is scripts/gate-5a/build-ffmpeg.sh. Its exact configure
 argument vector is written to the ignored ffmpeg-configure-args.txt and the
 generated android-ffmpeg-manifest.json records every source hash, configure
-argument, tool version, output size and SHA-256. FFmpeg and ffprobe are
-stripped Android AArch64 PIE executables; the verifier checks the Android
+argument, tool version, output size and SHA-256. `ffmpeg` (configured with
+`--enable-small`; `ffprobe` removed in OPT-06) is a
+stripped Android AArch64 PIE executable; the verifier checks the Android
 linker, system-only ELF dependencies and GPL/nonfree feature macros. The
-device smoke script builds and probes an MP3, builds and remuxes an MP4, and
+device smoke script builds and inspects an MP3, builds and remuxes an MP4, and
 checks that x264/x265 encoders are absent.
 
 The ignored relink-materials/ directory retains the exact source-built

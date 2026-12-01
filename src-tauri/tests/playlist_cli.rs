@@ -45,7 +45,7 @@ fn four_profiles_run_entries_in_order_and_preserve_colliding_outputs() {
         yt_dlp: stub,
         ffmpeg,
         quickjs: root.join("qjs.exe"),
-        #[cfg(target_os = "linux")]
+        #[cfg(target_os = "macos")]
         ffprobe: root.join("ffprobe"),
     };
     let trace = root.join("trace.txt");

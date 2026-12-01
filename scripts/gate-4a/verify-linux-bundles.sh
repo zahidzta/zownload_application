@@ -28,7 +28,7 @@ dpkg-deb -x "$deb" "$work/deb"
 (cd "$work/appimage" && "$appimage" --appimage-extract >/dev/null)
 
 for package in deb appimage; do
-  for name in yt-dlp qjs ffmpeg ffprobe; do
+  for name in yt-dlp qjs ffmpeg; do
     mapfile -t copies < <(find "$work/$package" -type f -path "*/binaries/$name")
     [[ ${#copies[@]} -eq 1 ]] || { echo "$package: expected one bundled $name" >&2; exit 1; }
     [[ -x "${copies[0]}" ]] || { echo "$package: $name is not executable" >&2; exit 1; }
