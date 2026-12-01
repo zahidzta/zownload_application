@@ -411,15 +411,58 @@ fi
 find "$android_package/assets/python-runtime" \( -name '*.so' -o -name '*.so.*' \) -delete
 find "$android_package/assets/python-runtime" -type d -name __pycache__ -prune -exec rm -rf -- {} +
 
+# OPT-03: prune stdlib/package test suites, GUI/interactive tooling, and installer
+# wheels that the embedded Android yt-dlp runner never imports.
+stdlib_root="$android_package/assets/python-runtime/lib/python3.14"
+for prune_rel in \
+    test \
+    ensurepip \
+    idlelib \
+    pydoc_data \
+    tkinter \
+    turtledemo \
+    venv \
+    unittest \
+    _pyrepl \
+    __phello__ \
+    site-packages/Cryptodome/SelfTest \
+    turtle.py \
+    antigravity.py \
+    this.py \
+    __hello__.py
+do
+    rm -rf -- "$stdlib_root/$prune_rel"
+done
+for config_dir in "$stdlib_root"/config-3.14-*; do
+    [[ -e "$config_dir" ]] && rm -rf -- "$config_dir"
+done
+
+for required_path in \
+    "$stdlib_root/site-packages/yt_dlp/__init__.py" \
+    "$stdlib_root/site-packages/yt_dlp_ejs/__init__.py" \
+    "$stdlib_root/site-packages/Cryptodome/__init__.py" \
+    "$stdlib_root/site-packages/mutagen/__init__.py" \
+    "$stdlib_root/ssl.py" \
+    "$stdlib_root/sqlite3/__init__.py" \
+    "$stdlib_root/json/__init__.py"
+do
+    [[ -f "$required_path" ]] || { echo "Missing required runtime file after prune: $required_path" >&2; exit 1; }
+done
+PYTHONPATH="$stdlib_root/site-packages" "$build_python" -c "import yt_dlp, yt_dlp_ejs, Cryptodome, mutagen, ssl, sqlite3, json; print('Allowlist import check passed:', yt_dlp.version.__version__)" >> "$build_log" 2>&1
+
 # CPython links OpenSSL and SQLite through the *_python.so copies. The unversioned
-# libcrypto/libssl/libsqlite3 names are byte-identical duplicates (OPT-02), so
-# neither the JNI libraries nor the manifest list them. The DT_NEEDED check below
-# fails the build if any bundled library still needs one of these names.
+# libcrypto/libssl/libsqlite3 names are byte-identical duplicates (OPT-02), and
+# _test*/xx* lib-dynload modules are CPython test-suite only (OPT-03).
+# The DT_NEEDED check below fails if any remaining library still needs an excluded name.
 duplicate_library_filter=(
     ! -name 'libcrypto.so'
     ! -name 'libssl.so'
     ! -name 'libsqlite3.so'
     ! -name 'libsqlite3.so.*'
+    ! -path '*/lib-dynload/_test*.so'
+    ! -path '*/lib-dynload/xx*.so'
+    ! -path '*/lib-dynload/_ctypes_test*.so'
+    ! -path '*/lib-dynload/_xx*.so'
 )
 
 while IFS= read -r -d '' native_file; do
