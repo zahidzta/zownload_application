@@ -13,7 +13,7 @@
     @app.tauri.annotation.Command <methods>;
 }
 
-# Zownload Android entrypoints, JNI bridge, foreground service, and MediaStore helpers
+# Zownload Android entrypoints, JNI bridge, and foreground service
 -keep class com.zownload.app.MainActivity { *; }
 -keep class com.zownload.app.MainActivity$* { *; }
 -keepclassmembers class * {
@@ -24,15 +24,6 @@
 -keep class com.zownload.app.NativePythonBridge { *; }
 -keep class com.zownload.app.DownloadForegroundService { *; }
 -keep class com.zownload.app.DownloadForegroundService$* { *; }
--keep class com.zownload.app.MediaStoreOutputKt { *; }
--keep class com.zownload.app.SafOutputKt { *; }
--keep class com.zownload.app.PublishedMediaOutput { *; }
--keep class com.zownload.app.PendingMediaZip { *; }
--keep class com.zownload.app.PublishedMediaZip { *; }
--keep class com.zownload.app.EngineBridgeException { *; }
--keep class com.zownload.app.AndroidEngineAdapter { *; }
--keep class com.zownload.app.BundledEnginePackage { *; }
--keep class com.zownload.app.AndroidEngineUpdater { *; }
 
 # Keep JNI native methods
 -keepclasseswithmembernames,includedescriptorclasses class * {

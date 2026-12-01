@@ -13,8 +13,6 @@ import type { Locale } from './i18n'
 import { useShellStore } from './state/shell'
 import type { ShellPage } from './state/shell'
 import { createDownloadFlowStore } from './state/downloadFlow'
-import { createSimulatorTransport } from './transport/simulator'
-import { createBrowserMockStorage, createMemoryMockStorage } from './transport/mockStorage'
 import { createRuntimeTransport, usesTauriNativeTransport } from './transport/runtime'
 import { tauriTransport } from './transport/tauri'
 import type { AppTransport } from './transport/types'
@@ -34,28 +32,53 @@ declare global {
   }
 }
 
-function runningMockStorage() {
-  try {
-    return typeof window === 'undefined' ? createMemoryMockStorage() : createBrowserMockStorage(window.localStorage)
-  } catch {
-    return createMemoryMockStorage()
+function createDevPreviewTransport(): AppTransport {
+  let pending: Promise<AppTransport> | null = null
+  const load = (): Promise<AppTransport> => {
+    if (!pending) {
+      pending = Promise.all([
+        import('./transport/simulator'),
+        import('./transport/mockStorage'),
+      ]).then(([{ createSimulatorTransport }, { createBrowserMockStorage, createMemoryMockStorage }]) => {
+        const storage = (() => {
+          try {
+            return typeof window === 'undefined'
+              ? createMemoryMockStorage()
+              : createBrowserMockStorage(window.localStorage)
+          } catch {
+            return createMemoryMockStorage()
+          }
+        })()
+        const simulator = createSimulatorTransport({ storage })
+        // Keep browser preview loading inspectable while native analysis runs in Rust.
+        return {
+          call: async (command, args) => {
+            if (command === 'analyze_url') await new Promise((resolve) => setTimeout(resolve, 900))
+            return simulator.call(command, args)
+          },
+          on: (name, handler) => simulator.on(name, handler),
+        }
+      })
+    }
+    return pending
+  }
+  return {
+    call: (command, args) => load().then((transport) => transport.call(command, args)),
+    on: async (name, handler) => {
+      const transport = await load()
+      return transport.on(name, handler)
+    },
   }
 }
 
 const native = usesTauriNativeTransport(isTauri())
-const simulator = native ? null : createSimulatorTransport({ storage: runningMockStorage() })
-// Keep browser preview loading inspectable while native analysis runs in Rust.
-const previewTransport: AppTransport | null = simulator && {
-  call: async (command, args) => {
-    if (command === 'analyze_url') await new Promise((resolve) => setTimeout(resolve, 900))
-    return simulator.call(command, args)
-  },
-  on: (name, handler) => simulator.on(name, handler),
-}
-const appTransport = createRuntimeTransport({
-  native, nativeTransport: tauriTransport,
-  simulatorTransport: previewTransport,
-})
+const appTransport = import.meta.env.DEV
+  ? createRuntimeTransport({
+      native,
+      nativeTransport: tauriTransport,
+      simulatorTransport: native ? null : createDevPreviewTransport(),
+    })
+  : tauriTransport
 const appFlowStore = createDownloadFlowStore(appTransport)
 
 interface AppViewProps {

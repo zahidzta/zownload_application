@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 zahidzta
-import { readFileSync } from 'node:fs'
-import { defineConfig } from 'vite'
+import { createReadStream, existsSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
@@ -9,8 +11,34 @@ const tauriConfig = JSON.parse(
   readFileSync(new URL('./src-tauri/tauri.conf.json', import.meta.url), 'utf8'),
 ) as { version?: string }
 
+const previewFixturesDir = fileURLToPath(new URL('./tests/fixtures/preview', import.meta.url))
+
+function devPreviewFixtures(): Plugin {
+  return {
+    name: 'zownload-dev-preview-fixtures',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/fixtures', (req, res, next) => {
+        const cleanPath = (req.url ?? '').split('?')[0]
+        const name = path.posix.basename(cleanPath)
+        if (!name || cleanPath !== `/${name}`) {
+          next()
+          return
+        }
+        const filePath = path.resolve(previewFixturesDir, name)
+        if (!filePath.startsWith(previewFixturesDir + path.sep) || !existsSync(filePath)) {
+          next()
+          return
+        }
+        if (name.endsWith('.jpg')) res.setHeader('Content-Type', 'image/jpeg')
+        createReadStream(filePath).pipe(res)
+      })
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), devPreviewFixtures()],
   define: {
     __APP_VERSION__: JSON.stringify(tauriConfig.version ?? '0.0.4'),
   },
