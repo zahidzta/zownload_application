@@ -20,7 +20,7 @@ if [[ "$target" == linux-x64 || "$target" == android-arm64 ]]; then
   # The Gate 0A Linux CI baseline is Ubuntu 24.04.
   . /etc/os-release
   [[ "$ID" == ubuntu && "$VERSION_ID" == 24.04 ]] || fail "requires Ubuntu 24.04, found ${PRETTY_NAME:-unknown}"
-  for tool in sha256sum gcc-13; do command -v "$tool" >/dev/null || fail "missing build tool: $tool"; done
+  for tool in sha256sum gcc-13 strip; do command -v "$tool" >/dev/null || fail "missing build tool: $tool"; done
   host_compiler=gcc-13
   [[ "$($host_compiler -dumpmachine)" == x86_64-linux-gnu ]] || fail 'gcc-13 does not target x86_64-linux-gnu'
   [[ "$($host_compiler -dumpfullversion)" == 13.* ]] || fail 'expected GCC 13'
@@ -34,7 +34,8 @@ if [[ "$target" == linux-x64 || "$target" == android-arm64 ]]; then
     ndk_bin="$ndk_home/toolchains/llvm/prebuilt/linux-x86_64/bin"
     compiler="$ndk_bin/clang"
     readelf="$ndk_bin/llvm-readelf"
-    [[ -x "$compiler" && -x "$readelf" ]] || fail 'NDK Clang or llvm-readelf is missing'
+    strip_bin="$ndk_bin/llvm-strip"
+    [[ -x "$compiler" && -x "$readelf" && -x "$strip_bin" ]] || fail 'NDK Clang, llvm-readelf, or llvm-strip is missing'
     [[ "$($compiler --version | head -n 1)" == *'version 21.0.0'* ]] || fail 'expected NDK r30 Clang 21.0.0'
     [[ "$($compiler --target=aarch64-linux-android24 -dumpmachine)" == aarch64*linux-android24 ]] || fail 'Clang does not target Android arm64 API 24'
   else
@@ -90,16 +91,18 @@ tar -xf "$archive" -C "$build_dir"
 [[ "$(cat "$source_dir/VERSION")" == 2026-06-04 ]] || fail 'source VERSION mismatch'
 [[ -f "$source_dir/Makefile" ]] || fail 'upstream Makefile is missing'
 
-make_args=("CC=$compiler" "HOST_CC=${host_compiler:-$compiler}" CONFIG_LTO= CONFIG_TEMPORAL_INTL=y)
-if [[ "$target" == android-arm64 ]]; then
+make_args=("CC=$compiler" "HOST_CC=${host_compiler:-$compiler}" CONFIG_TEMPORAL_INTL=y)
+if [[ "$target" == linux-x64 ]]; then
+  make_args+=(CONFIG_LTO=y AR=gcc-ar 'CFLAGS_OPT=$(CFLAGS) -Os -g0 -flto' 'LDFLAGS=-flto -s')
+elif [[ "$target" == android-arm64 ]]; then
   # CROSS_PREFIX makes upstream generate repl.c with a host qjsc; the actual
   # target compiler is explicitly pinned to NDK Clang and Android API 24.
   # Android's pthread functions are in libc, so omit upstream's -lpthread.
-  make_args+=(CROSS_PREFIX=android- "CC=$compiler --target=aarch64-linux-android24" 'LIBS=-lm -ldl')
+  make_args+=(CONFIG_LTO= CROSS_PREFIX=android- "CC=$compiler --target=aarch64-linux-android24" 'LIBS=-lm -ldl' 'CFLAGS_OPT=$(CFLAGS) -Os -g0' 'LDFLAGS=-s')
 fi
 if [[ "$target" == macos-* ]]; then
-  # Keep the upstream debug flag and ask Apple's linker for stable output.
-  make_args+=("LDFLAGS=-g -Wl,-reproducible")
+  # Ask Apple's linker for reproducible output without debug info.
+  make_args+=(CONFIG_LTO= 'CFLAGS_OPT=$(CFLAGS) -Os -g0' "LDFLAGS=-Wl,-reproducible")
 fi
 make_args+=(qjs)
 if ! make -C "$source_dir" "${make_args[@]}" >"$log" 2>&1; then
@@ -108,6 +111,13 @@ if ! make -C "$source_dir" "${make_args[@]}" >"$log" 2>&1; then
 fi
 [[ -f "$source_dir/qjs" ]] || fail 'make did not produce qjs'
 cp -- "$source_dir/qjs" "$output"
+if [[ "$target" == linux-x64 ]]; then
+  strip --strip-all "$output"
+elif [[ "$target" == android-arm64 ]]; then
+  "$strip_bin" --strip-all "$output"
+else
+  strip -x "$output"
+fi
 format="$(file -b "$output")"
 if [[ "$target" == linux-x64 ]]; then
   [[ "$format" == *'ELF 64-bit'* && "$format" == *'x86-64'* ]] || fail "unexpected output format: $format"

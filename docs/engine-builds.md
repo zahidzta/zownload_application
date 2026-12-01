@@ -49,15 +49,16 @@ GCC version and x64 target, Make version, and required tool files. It fixes
 these upstream Make variables before compilation:
 
 ```text
-CONFIG_WIN32=y CROSS_PREFIX= CONFIG_LTO= CONFIG_TEMPORAL_INTL=y qjs.exe
+CONFIG_WIN32=y CROSS_PREFIX= CONFIG_LTO= CONFIG_TEMPORAL_INTL=y CFLAGS_OPT=$(CFLAGS) -Os -g0 LDFLAGS=-s qjs.exe
 ```
 
 `CONFIG_WIN32=y` selects the Windows link path; the empty `CROSS_PREFIX`
 selects this host's x64 GCC rather than a Linux cross-compiler. LTO is
 disabled because the pinned toolchain was configured without it. Temporal
-and Intl stay enabled as in the upstream x64 default. The Makefile supplies
-`-O2`, `-fwrapv`, `-D_GNU_SOURCE`, the release's `CONFIG_VERSION`, and the
-Windows `__USE_MINGW_ANSI_STDIO` define; it links with `-lm -lpthread`.
+and Intl stay enabled as in the upstream x64 default. The build overrides
+`CFLAGS_OPT` with `-Os -g0` and `LDFLAGS=-s`, then runs `strip.exe --strip-all`
+(OPT-04) while keeping `-fwrapv`, `-D_GNU_SOURCE`, the release's
+`CONFIG_VERSION`, and `__USE_MINGW_ANSI_STDIO`; it links with `-lm -lpthread`.
 The script prepends only the pinned toolchain's `bin` while Make runs and
 builds solely the `qjs.exe` target from a fresh source extraction.
 
@@ -75,11 +76,12 @@ powershell -NoProfile -File scripts/gate-0b/build-quickjs.ps1 -Target windows-x6
 ```
 
 This extracts the attested source afresh, builds `qjs.exe` with the pinned
-toolchain and flags above, checks the executable's reported version, and
-executes `print(1 + 1)`. The local Windows run exited `0`, reported
-`QuickJS version 2026-06-04`, and printed `2`. Its 5,575,257-byte binary had
-SHA-256 `bec67f8f87fa22958d3ab8be5508088116b8bff90032323d82c94545e1698b83`;
-a second fresh extraction and build at the same path produced the same hash.
+toolchain and flags above, strips debug symbols, checks the executable's reported version, and
+executes `print(1 + 1)`. The OPT-04 Windows run exited `0`, reported
+`QuickJS version 2026-06-04`, and printed `2`. Its 807,424-byte stripped binary had
+SHA-256 `54c14e5daf8165ced474a1e19b7be6e38d56e3d94412867ea6651a1c7cbc074b`
+(reduced from the pre-OPT-04 unstripped 5,575,257-byte binary
+`bec67f8f87fa22958d3ab8be5508088116b8bff90032323d82c94545e1698b83`).
 Pinned-toolchain `objdump -f` identified `pei-x86-64` and `i386:x86-64`.
 The exact commands, build-log flags, and output are recorded in
 [`gates/evidence/0b/quickjs-windows.txt`](gates/evidence/0b/quickjs-windows.txt).
@@ -90,32 +92,30 @@ above to regenerate them.
 
 The Linux build uses the same attested upstream QuickJS `2026-06-04` archive
 and SHA-256 listed above. The build host is the Gate 0A Ubuntu `24.04` x64 CI
-baseline. Its system GCC 13, GNU Make, `curl`, `sha256sum`, `tar`, and `file`
+baseline. Its system GCC 13, GNU Make, `curl`, `sha256sum`, `tar`, `strip`, and `file`
 are checked before compilation. On a clean Ubuntu 24.04 host, the setup is:
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y gcc-13 make curl coreutils tar xz-utils file
+sudo apt-get install -y gcc-13 make curl coreutils tar xz-utils file binutils
 bash scripts/gate-0b/build-quickjs.sh linux-x64 --verify
 ```
 
 The script downloads the exact locked URL only when its local archive is
 absent, rejects a different source hash, and builds from a new extraction at
-a fixed path so GCC debug paths do not change between CI runs.
-It invokes upstream Make with `CC=gcc-13 HOST_CC=gcc-13 CONFIG_LTO=
-CONFIG_TEMPORAL_INTL=y qjs`. This selects GCC 13 and keeps the upstream x64
-Temporal/Intl configuration while disabling LTO. The Makefile supplies the
-release version define, `-O2`, `-fwrapv`, and its Linux libraries. The script
+a fixed path.
+It invokes upstream Make with `CC=gcc-13 HOST_CC=gcc-13 CONFIG_LTO=y AR=gcc-ar
+CONFIG_TEMPORAL_INTL=y CFLAGS_OPT='$(CFLAGS) -Os -g0 -flto' LDFLAGS='-flto -s' qjs`
+and strips the output with `strip --strip-all` (OPT-04). This selects GCC 13,
+enables size optimization and LTO, and keeps the upstream x64
+Temporal/Intl configuration. The Makefile supplies the
+release version define, `-fwrapv`, and its Linux libraries. The script
 checks the ELF architecture, built-in QuickJS version, and `print(1 + 1)`.
 Its output is `work/engine/build/quickjs/linux-x64/qjs`; the binary and full
 build log remain ignored. The GitHub Actions job in
 `.github/workflows/gate-0b-engines.yml` runs the exact command on
-`ubuntu-24.04` after checkout. The run output and resulting hash are recorded
+`ubuntu-24.04` after checkout. The pre-OPT-04 unstripped run output and hash are recorded
 in [`gates/evidence/0b/quickjs-linux.txt`](gates/evidence/0b/quickjs-linux.txt).
-GitHub Actions run `39194291600` passed twice from clean runners using GCC
-`13.3.0` and GNU Make `4.3`. Both attempts produced a 5,079,320-byte ELF
-x86-64 binary with SHA-256
-`50263177cb921024aabc0807a31d71be7fa3c22f0c5824c3c6a2d1cf920f300c`.
 
 ## 0B-07 — macOS x64 QuickJS binary
 
@@ -207,8 +207,9 @@ build runs on Ubuntu 24.04 x86_64 with GCC 13, GNU Make, and Android NDK r30
 (`30.0.16248370`), targeting API 24. Host GCC generates QuickJS's helper C
 source; NDK Clang builds the `arm64-v8a` executable. The exact Make inputs are
 `CC=<NDK Clang> --target=aarch64-linux-android24`, `HOST_CC=gcc-13`,
-`CONFIG_LTO=`, `CONFIG_TEMPORAL_INTL=y`, `CROSS_PREFIX=android-`, and
-`LIBS=-lm -ldl`. Android's pthread functions come from `libc`, so the
+`CONFIG_LTO=`, `CONFIG_TEMPORAL_INTL=y`, `CROSS_PREFIX=android-`,
+`CFLAGS_OPT=$(CFLAGS) -Os -g0`, `LDFLAGS=-s`, and `LIBS=-lm -ldl`, followed by
+`llvm-strip --strip-all` (OPT-04). Android's pthread functions come from `libc`, so the
 executable must not link a separate `libpthread`.
 
 Run the task verifier from Windows PowerShell or Ubuntu 24.04:

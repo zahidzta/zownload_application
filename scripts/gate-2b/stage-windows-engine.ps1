@@ -8,7 +8,7 @@ param(
     [ValidatePattern('^[a-f0-9]{64}$')]
     [string]$ExpectedFfmpegSha256 = 'fa050630ddf5b7c3303d8dab5e5a42e7023547fb78ec9b90b5be0a4f788a7e66',
     [ValidatePattern('^[a-f0-9]{64}$')]
-    [string]$ExpectedQuickJsSha256 = 'bec67f8f87fa22958d3ab8be5508088116b8bff90032323d82c94545e1698b83'
+    [string]$ExpectedQuickJsSha256 = '54c14e5daf8165ced474a1e19b7be6e38d56e3d94412867ea6651a1c7cbc074b'
 )
 $ErrorActionPreference = 'Stop'
 

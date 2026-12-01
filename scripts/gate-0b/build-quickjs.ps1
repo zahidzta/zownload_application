@@ -36,7 +36,7 @@ $sourceSha256 = 'b376e839b322978313d929fd20663b11ba58b75df5a46c126dd19ea2fa70ad2
 $toolSha256 = 'add1edf984ce4d473cfeb7c52e0ab38db73a855bba6c7f564d5e16648eb2896a'
 $gccSha256 = 'e47ff11a48f1dd4546a0e5ae14913ea582f0c77a4c9a48ceb35ad8d2880fe27d'
 $makeSha256 = 'd852bcfc0c1903aad10b3f7dfb04dce21d1165666d7301ad9f308a1f8900dc3f'
-$makeFlags = @('CONFIG_WIN32=y', 'CROSS_PREFIX=', 'CONFIG_LTO=', 'CONFIG_TEMPORAL_INTL=y')
+$makeFlags = @('CONFIG_WIN32=y', 'CROSS_PREFIX=', 'CONFIG_LTO=', 'CONFIG_TEMPORAL_INTL=y', 'CFLAGS_OPT=$(CFLAGS) -Os -g0', 'LDFLAGS=-s')
 
 Assert-QuickJS (Test-Path -LiteralPath $sourceArchive -PathType Leaf) 'source archive is missing; run fetch-sources.ps1'
 Assert-QuickJS ((Get-FileHash -LiteralPath $sourceArchive -Algorithm SHA256).Hash.ToLowerInvariant() -eq $sourceSha256) 'source archive SHA-256 mismatch'
@@ -53,7 +53,7 @@ $makeVersion = (Read-ToolLine $make @('--version')).Trim()
 Assert-QuickJS ($gccVersion -eq '16.2.0') "expected GCC 16.2.0, found $gccVersion"
 Assert-QuickJS ($gccTarget -eq 'x86_64-w64-mingw32') "expected x86_64-w64-mingw32, found $gccTarget"
 Assert-QuickJS ($makeVersion -eq 'GNU Make 4.4.1') "expected GNU Make 4.4.1, found $makeVersion"
-foreach ($name in @('sh.exe', 'cat.exe', 'mkdir.exe', 'ar.exe')) {
+foreach ($name in @('sh.exe', 'cat.exe', 'mkdir.exe', 'ar.exe', 'strip.exe')) {
     Assert-QuickJS (Test-Path -LiteralPath (Join-Path $toolBin $name) -PathType Leaf) "missing build tool $name"
 }
 
@@ -103,6 +103,9 @@ try {
 $built = Join-Path $sourceDir 'qjs.exe'
 Assert-QuickJS (Test-Path -LiteralPath $built -PathType Leaf) 'make did not produce qjs.exe'
 Copy-Item -LiteralPath $built -Destination $output -Force
+& (Join-Path $toolBin 'strip.exe') --strip-all $output
+Assert-QuickJS ($LASTEXITCODE -eq 0) 'strip.exe failed on qjs.exe'
+Write-Output "Built bytes: $((Get-Item -LiteralPath $output).Length)"
 Write-Output "Built SHA-256: $((Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash.ToLowerInvariant())"
 if ($Verify) {
     # Upstream qjs prints its built-in version on the help screen and exits 1.

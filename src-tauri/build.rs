@@ -12,7 +12,20 @@ const WINDOWS_ENGINE_HASHES: [(&str, &str, &str); 2] = [
     (
         "qjs.exe",
         "ZOWNLOAD_BASELINE_QUICKJS_SHA256",
-        "bec67f8f87fa22958d3ab8be5508088116b8bff90032323d82c94545e1698b83",
+        "54c14e5daf8165ced474a1e19b7be6e38d56e3d94412867ea6651a1c7cbc074b",
+    ),
+];
+
+const LINUX_ENGINE_HASHES: [(&str, &str, &str); 2] = [
+    (
+        "ffmpeg",
+        "ZOWNLOAD_BASELINE_FFMPEG_SHA256",
+        "9cf7a8b7c78c09d74491cc8d601f88acae33ac50c3f6bbbf86b2b9b5b2fdac38",
+    ),
+    (
+        "qjs",
+        "ZOWNLOAD_BASELINE_QUICKJS_SHA256",
+        "50263177cb921024aabc0807a31d71be7fa3c22f0c5824c3c6a2d1cf920f300c",
     ),
 ];
 
@@ -122,8 +135,46 @@ fn emit_macos_engine_hashes() {
     }
 }
 
+// Embed hashes from the staged Linux files so stripped/pruned engine recipes
+// stay verified without manual hash edits on every CI rebuild.
+fn emit_linux_engine_hashes() {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("linux") {
+        return;
+    }
+
+    let resources = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/linux-engine");
+    let staged = LINUX_ENGINE_HASHES
+        .iter()
+        .map(|(filename, _, _)| resources.join(filename))
+        .collect::<Vec<_>>();
+    let present = staged.iter().filter(|path| path.is_file()).count();
+    let release = env::var("PROFILE").as_deref() == Ok("release");
+
+    if (present != 0 && present != staged.len()) || (release && present != staged.len()) {
+        panic!("Linux engine resources must be fully staged before a release build");
+    }
+
+    let all_present = present == staged.len();
+    for ((_, variable, fallback), path) in LINUX_ENGINE_HASHES.iter().zip(staged) {
+        println!("cargo:rerun-if-changed={}", path.display());
+        let hash = if all_present {
+            let bytes = fs::read(&path).unwrap_or_else(|error| {
+                panic!(
+                    "could not read Linux engine resource {}: {error}",
+                    path.display()
+                )
+            });
+            format!("{:x}", Sha256::digest(bytes))
+        } else {
+            (*fallback).to_owned()
+        };
+        println!("cargo:rustc-env={variable}={hash}");
+    }
+}
+
 fn main() {
     emit_windows_engine_hashes();
+    emit_linux_engine_hashes();
     emit_macos_engine_hashes();
     tauri_build::build();
     #[cfg(windows)]
