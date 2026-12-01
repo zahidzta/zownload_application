@@ -44,7 +44,12 @@ fn metadata_analysis_launches_with_checked_runtime_and_no_download() {
     let args = args.lines().collect::<Vec<_>>();
     assert_eq!(&args[args.len() - 2..], &["--", url]);
     assert!(args.contains(&"--skip-download"));
-    assert!(args.contains(&"--no-cache-dir"));
+    assert!(!args.contains(&"--no-cache-dir"));
+    let expected_cache = paths.yt_dlp_cache_dir();
+    let expected_cache = expected_cache.to_string_lossy();
+    assert!(args
+        .windows(2)
+        .any(|pair| pair == ["--cache-dir", expected_cache.as_ref()]));
     assert!(args.contains(&"--no-playlist"));
     assert!(args.contains(&format!("quickjs:{}", paths.quickjs.display()).as_str()));
     std::fs::remove_dir_all(root).unwrap();

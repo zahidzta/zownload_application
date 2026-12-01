@@ -162,7 +162,8 @@ fn common(paths: &EnginePaths) -> Vec<OsString> {
         "--ignore-config".into(),
         "--no-plugin-dirs".into(),
         "--no-remote-components".into(),
-        "--no-cache-dir".into(),
+        "--cache-dir".into(),
+        paths.yt_dlp_cache_dir().into_os_string(),
         "--no-js-runtimes".into(),
         "--js-runtimes".into(),
         runtime,
@@ -959,6 +960,7 @@ fn run_media_classified(
 ) -> Result<Completed, AppError> {
     valid_request(request)?;
     ensure_work_dir(disk, app_data, queue_id, entry_index)?;
+    super::ensure_yt_dlp_cache_dir(paths);
     if disk.reserved_path.is_some() {
         disk.clear_reserved().map_err(io_error)?;
         persist(disk)?;
@@ -1166,6 +1168,11 @@ mod tests {
         assert_eq!(args.first().unwrap(), "--ignore-config");
         assert_eq!(args[args.len() - 2], "--");
         assert_eq!(args.last().unwrap(), &OsString::from(&request.url));
+        assert!(!args.contains(&OsString::from("--no-cache-dir")));
+        let expected_cache = paths.yt_dlp_cache_dir();
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == [OsString::from("--cache-dir"), expected_cache.as_os_str().into()]));
         assert!(args.contains(&OsString::from("--no-playlist")));
         assert!(args.contains(&OsString::from("Merger+ffmpeg_o:-c:a aac")));
         assert!(args.contains(&OsString::from("VideoConvertor+ffmpeg_o:-vf scale=-2:720")));

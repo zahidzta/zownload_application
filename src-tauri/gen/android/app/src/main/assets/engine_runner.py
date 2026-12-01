@@ -228,6 +228,10 @@ def engine_options(request: dict[str, object]) -> dict[str, object]:
         "ffmpeg_location": str(request["ffmpegPath"]),
         "js_runtimes": {"quickjs": {"path": str(request["quickJsPath"])}},
     }
+    cache_dir = nonempty_str(request.get("cacheDir"))
+    if cache_dir:
+        os.makedirs(cache_dir, exist_ok=True)
+        options["cachedir"] = cache_dir
     return options
 
 

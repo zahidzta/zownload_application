@@ -113,6 +113,15 @@ impl EnginePaths {
         }
     }
 
+    /// App-private yt-dlp cache directory, derived from `ffmpeg` (always
+    /// directly under `<app_data>/engine/`) so it stays stable across layouts.
+    pub fn yt_dlp_cache_dir(&self) -> PathBuf {
+        self.ffmpeg
+            .parent()
+            .map(|dir| dir.join("yt-dlp-cache"))
+            .unwrap_or_else(|| PathBuf::from("yt-dlp-cache"))
+    }
+
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     fn entries<'a>(&'a self, hashes: &'a Hashes<'_>) -> [(&'a Path, &'a str); 3] {
         [
@@ -349,6 +358,54 @@ fn make_manifest(app_version: &str) -> Result<EngineManifest, String> {
     })
 }
 
+const YT_DLP_CACHE_MAX_BYTES: u64 = 32 * 1024 * 1024;
+const YT_DLP_CACHE_MAX_FILES: usize = 256;
+
+/// Ensure the app-private yt-dlp cache directory exists before running yt-dlp.
+pub(crate) fn ensure_yt_dlp_cache_dir(paths: &EnginePaths) {
+    let dir = paths.yt_dlp_cache_dir();
+    if let Err(error) = fs::create_dir_all(&dir) {
+        crate::diagnostics::log_warn(
+            "engine",
+            format!("could not create yt-dlp cache directory: {error}"),
+        );
+    }
+}
+
+/// Keep the app-private yt-dlp cache strictly bounded inside app data.
+fn prune_yt_dlp_cache(cache_dir: &Path) {
+    if !cache_dir.is_dir() {
+        return;
+    }
+    let mut stack = vec![cache_dir.to_path_buf()];
+    let mut total_bytes = 0u64;
+    let mut total_files = 0usize;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else if meta.is_file() {
+                total_files += 1;
+                total_bytes = total_bytes.saturating_add(meta.len());
+                if total_bytes > YT_DLP_CACHE_MAX_BYTES || total_files > YT_DLP_CACHE_MAX_FILES {
+                    let _ = fs::remove_dir_all(cache_dir);
+                    let _ = fs::create_dir_all(cache_dir);
+                    return;
+                }
+            }
+        }
+    }
+}
+
 fn clean_orphaned_stages(data: &Path) {
     let root = fs::canonicalize(data).ok();
     if let Ok(entries) = fs::read_dir(data) {
@@ -406,6 +463,7 @@ fn prepare_with(
             .is_some_and(|manifest| manifest.baseline_app_version == app_version)
     {
         clean_orphaned_stages(data);
+        prune_yt_dlp_cache(&active_paths.yt_dlp_cache_dir());
         return Ok(active_paths);
     }
 

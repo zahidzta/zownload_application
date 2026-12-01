@@ -23,6 +23,7 @@ internal class BundledEnginePackage(private val context: Context) : AndroidEngin
     private lateinit var quickJs: File
     private lateinit var ffmpeg: File
     private lateinit var runner: File
+    private lateinit var ytDlpCacheDir: File
     private lateinit var versions: JSONObject
     private var ytDlpOverlay = ""
 
@@ -36,6 +37,10 @@ internal class BundledEnginePackage(private val context: Context) : AndroidEngin
             runtimeRoot = File(context.noBackupFilesDir, "zownload-engine/python-runtime")
             extractRuntime(runtimeRoot)
             runner = copyRunner(runtimeRoot)
+            ytDlpCacheDir = File(context.cacheDir, "yt-dlp-cache").apply {
+                pruneYtDlpCache(this)
+                mkdirs()
+            }
 
             val nativeDirectory = File(context.applicationInfo.nativeLibraryDir)
             pythonLibrary = findNativeLibrary(nativeDirectory) { it.name == "libpython3.so" }
@@ -162,6 +167,7 @@ internal class BundledEnginePackage(private val context: Context) : AndroidEngin
                 .put("ffmpegPath", ffmpeg.absolutePath)
                 .put("quickJsPath", quickJs.absolutePath)
                 .put("ytDlpOverlay", ytDlpOverlay)
+                .put("cacheDir", ytDlpCacheDir.absolutePath)
                 .toString(),
             Charsets.UTF_8,
         )
@@ -252,6 +258,32 @@ internal class BundledEnginePackage(private val context: Context) : AndroidEngin
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                     return
+                }
+            }
+        }
+    }
+
+    private fun pruneYtDlpCache(cacheDir: File) {
+        if (!cacheDir.isDirectory) return
+        val maxBytes = 32L * 1024L * 1024L
+        val maxFiles = 256
+        var totalBytes = 0L
+        var totalFiles = 0
+        val stack = ArrayDeque<File>()
+        stack.addLast(cacheDir)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeLast()
+            val children = current.listFiles() ?: continue
+            for (child in children) {
+                if (child.isDirectory) {
+                    stack.addLast(child)
+                } else if (child.isFile) {
+                    totalFiles += 1
+                    totalBytes += child.length()
+                    if (totalBytes > maxBytes || totalFiles > maxFiles) {
+                        cacheDir.deleteRecursively()
+                        return
+                    }
                 }
             }
         }

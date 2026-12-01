@@ -65,7 +65,8 @@ fn arguments(paths: &EnginePaths, url: &str, mode: Mode) -> Vec<OsString> {
         "--ignore-config".into(),
         "--no-plugin-dirs".into(),
         "--no-remote-components".into(),
-        "--no-cache-dir".into(),
+        "--cache-dir".into(),
+        paths.yt_dlp_cache_dir().into_os_string(),
         "--no-js-runtimes".into(),
         "--js-runtimes".into(),
         runtime,
@@ -106,6 +107,7 @@ pub(crate) fn analyze_classified(
     let result = (|| {
         let url = input.trim();
         let parsed = parsed_url(url)?;
+        super::ensure_yt_dlp_cache_dir(paths);
         let args = arguments(paths, url, mode_for_url(&parsed));
         let output = supervisor
             .run(&paths.yt_dlp, &args, ANALYSIS_TIMEOUT, OUTPUT_LIMIT, cancel)
@@ -145,6 +147,7 @@ pub(crate) fn expand_playlist_classified(
     let result = (|| {
         let url = input.trim();
         parsed_url(url)?;
+        super::ensure_yt_dlp_cache_dir(paths);
         let output = supervisor
             .run(
                 paths.yt_dlp.as_path(),
@@ -616,6 +619,11 @@ mod tests {
                 "--flat-playlist"
             })));
             assert!(args.contains(&OsString::from(r"quickjs:C:\App Data\engine\qjs.exe")));
+            assert!(!args.contains(&OsString::from("--no-cache-dir")));
+            let expected_cache = paths.yt_dlp_cache_dir();
+            assert!(args
+                .windows(2)
+                .any(|pair| pair == [OsString::from("--cache-dir"), expected_cache.as_os_str().into()]));
             assert_eq!(args[0], "--ignore-config");
         }
         assert_eq!(
