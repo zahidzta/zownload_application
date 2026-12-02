@@ -736,7 +736,11 @@ fn playlist_pause_restarts_at_current_entry_and_remove_cleans_partials() {
                 && item.status == ItemStatus::Downloading
                 && matches!(
                     item.progress,
-                    zownload_lib::contract::Progress::Playlist { done: 1, .. }
+                    zownload_lib::contract::Progress::Playlist {
+                        done: 1,
+                        current_percent,
+                        ..
+                    } if current_percent > 0.0
                 )
         })
     });

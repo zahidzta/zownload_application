@@ -18,7 +18,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
@@ -280,14 +280,12 @@ fn download_args(
         "--continue".into(),
         "--part".into(),
         "--newline".into(),
+        "--progress".into(),
         "--progress-template".into(),
         PROGRESS.into(),
         "--progress-template".into(),
         "postprocess:ZP2|%(progress.postprocessor)s|%(progress.status)s".into(),
         "--no-overwrites".into(),
-        "--write-thumbnail".into(),
-        "--convert-thumbnails".into(),
-        "jpg".into(),
         "-o".into(),
         work_dir.join("source.%(ext)s").as_os_str().into(),
     ]);
@@ -301,7 +299,7 @@ fn download_args(
     }
     match (request.format, &request.quality) {
         (Format::Mp3, Quality::Audio { .. } | Quality::Max | Quality::Min) => {
-            args.extend(["-f".into(), "ba/b".into()]);
+            args.extend(["--write-thumbnail".into(), "-f".into(), "ba/b".into()]);
         }
         (Format::Mp4, Quality::Max | Quality::Min) => {
             let selector = if request.quality == Quality::Max {
@@ -503,6 +501,14 @@ fn safe_title(title: &str) -> String {
     }
 }
 
+const THUMBNAIL_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "avif", "bmp"];
+const SUPPORTED_COVER_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp"];
+
+fn is_ext_in(ext: &str, list: &[&str]) -> bool {
+    list.iter()
+        .any(|candidate| ext.eq_ignore_ascii_case(candidate))
+}
+
 fn source_file(work_dir: &Path) -> Result<PathBuf, AppError> {
     fs::read_dir(work_dir)
         .map_err(io_error)?
@@ -510,32 +516,56 @@ fn source_file(work_dir: &Path) -> Result<PathBuf, AppError> {
         .map(|entry| entry.path())
         .find(|path| {
             path.file_stem().is_some_and(|stem| stem == "source")
-                && path
-                    .extension()
-                    .is_some_and(|ext| !matches!(ext.to_str(), Some("jpg" | "part" | "json" | "ytdl")))
+                && path.extension().and_then(OsStr::to_str).is_some_and(|ext| {
+                    !is_ext_in(ext, &["part", "json", "ytdl"]) && !is_ext_in(ext, THUMBNAIL_EXTS)
+                })
         })
         .ok_or_else(|| error(ErrorCode::Unknown, "download produced no source file"))
+}
+
+fn cover_file(work_dir: &Path) -> Option<PathBuf> {
+    let entries = fs::read_dir(work_dir).ok()?;
+    let mut best: Option<(usize, PathBuf)> = None;
+    for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
+        if path.file_stem() != Some(OsStr::new("source")) || !path.is_file() {
+            continue;
+        }
+        let Some(ext) = path.extension().and_then(OsStr::to_str) else {
+            continue;
+        };
+        let Some(rank) = SUPPORTED_COVER_EXTS
+            .iter()
+            .position(|candidate| ext.eq_ignore_ascii_case(candidate))
+        else {
+            continue;
+        };
+        if best.as_ref().is_none_or(|(best_rank, _)| rank < *best_rank) {
+            best = Some((rank, path));
+        }
+    }
+    best.map(|(_, path)| path)
 }
 
 fn mp3_args(
     source: &Source,
     input: &Path,
-    cover: &Path,
+    cover: Option<&Path>,
     output: &Path,
     bitrate: u32,
     album: &str,
 ) -> Vec<OsString> {
+    let cover = cover.filter(|path| path.is_file());
     let mut args: Vec<OsString> = vec![
         "-nostdin".into(),
         "-y".into(),
         "-i".into(),
         input.as_os_str().into(),
     ];
-    if cover.is_file() {
+    if let Some(cover) = cover {
         args.extend(["-i".into(), cover.as_os_str().into()]);
     }
     args.extend(["-map".into(), "0:a:0".into()]);
-    if cover.is_file() {
+    if cover.is_some() {
         args.extend([
             "-map".into(),
             "1:v:0".into(),
@@ -583,7 +613,7 @@ fn mp3_args(
 
 fn mp4_tag_args(source: &Source, input: &Path, output: &Path, album: &str) -> Vec<OsString> {
     // yt-dlp's selected derivative can carry a different embedded title than
-    // the analyzed item. Copy every stream, including the JPEG cover, and set
+    // the analyzed item. Copy every stream, including the embedded cover, and set
     // the same title and creator used by the Queue and History.
     let mut args: Vec<OsString> = vec![
         "-nostdin".into(),
@@ -1241,17 +1271,32 @@ fn run_media_classified(
                     source.bitrate = Some(inspect_mp3_bitrate(paths, supervisor, &input, cancel)?);
                 }
                 let output = disk.work_dir.join("ready.mp3");
+                let cover = cover_file(&disk.work_dir);
                 let args = mp3_args(
                     &source,
                     &input,
-                    &disk.work_dir.join("source.jpg"),
+                    cover.as_deref(),
                     &output,
                     bitrate,
                     playlist_title.unwrap_or(""),
                 );
-                let result = supervisor
+                let mut result = supervisor
                     .run(&paths.ffmpeg, &args, TIMEOUT, DIAGNOSTIC_LIMIT, cancel)
                     .map_err(run_error)?;
+                if !result.status.success() && cover.is_some() && !cancel.load(Ordering::SeqCst) {
+                    let _ = fs::remove_file(&output);
+                    let retry_args = mp3_args(
+                        &source,
+                        &input,
+                        None,
+                        &output,
+                        bitrate,
+                        playlist_title.unwrap_or(""),
+                    );
+                    result = supervisor
+                        .run(&paths.ffmpeg, &retry_args, TIMEOUT, DIAGNOSTIC_LIMIT, cancel)
+                        .map_err(run_error)?;
+                }
                 if !result.status.success() {
                     return Err(download_failure(&result.stderr, result.status.code()));
                 }
@@ -1419,14 +1464,17 @@ mod tests {
         for flag in [
             "--continue",
             "--part",
+            "--progress",
             "--embed-metadata",
             "--embed-thumbnail",
-            "--convert-thumbnails",
             "--parse-metadata",
             "--no-overwrites",
         ] {
             assert!(args.contains(&OsString::from(flag)), "missing {flag}");
         }
+        assert!(uncached_args.contains(&OsString::from("--progress")));
+        assert!(!args.contains(&OsString::from("--convert-thumbnails")));
+        assert!(!args.contains(&OsString::from("--write-thumbnail")));
         assert_eq!(chosen_height(1080, &source.heights).unwrap(), 720);
         assert!(chosen_height(240, &source.heights).is_err());
         let records = Arc::new(Mutex::new(Vec::new()));
@@ -1470,7 +1518,7 @@ mod tests {
             mp3_args(
                 source,
                 Path::new("source.mp3"),
-                Path::new("missing.jpg"),
+                Some(Path::new("missing.jpg")),
                 Path::new("ready.mp3"),
                 192,
                 "",
@@ -1512,6 +1560,9 @@ mod tests {
         );
         assert!(args.windows(2).any(|pair| pair == ["-f", "ba/b"]));
         assert!(args.contains(&OsString::from("--no-playlist")));
+        assert!(args.contains(&OsString::from("--progress")));
+        assert!(args.contains(&OsString::from("--write-thumbnail")));
+        assert!(!args.contains(&OsString::from("--convert-thumbnails")));
         assert_eq!(args[args.len() - 2], "--");
         assert_eq!(
             ffmpeg_mp3_bitrate(
@@ -1571,7 +1622,7 @@ mod tests {
                 let tags = mp3_args(
                     &source,
                     Path::new("source.wav"),
-                    Path::new("missing.jpg"),
+                    Some(Path::new("missing.jpg")),
                     Path::new("ready.mp3"),
                     bitrate,
                     "Playlist",
@@ -1907,6 +1958,62 @@ fn main() {
         assert_eq!(lines2.len(), 2);
         assert!(lines2[0].starts_with("CACHED|"));
         assert!(lines2[1].starts_with("LIVE|"));
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn source_file_and_cover_file_handle_webp_and_other_thumbnails() {
+        let root =
+            std::env::temp_dir().join(format!("zownload-cover-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let webm = root.join("source.webm");
+        let webp = root.join("source.webp");
+        let info = root.join("source.info.json");
+        let gif = root.join("source.gif");
+        fs::write(&webm, b"audio").unwrap();
+        fs::write(&info, b"{}").unwrap();
+        fs::write(&gif, b"GIF89a").unwrap();
+
+        assert_eq!(source_file(&root).unwrap(), webm);
+        assert_eq!(cover_file(&root), None);
+
+        fs::write(&webp, b"RIFFwebp").unwrap();
+        assert_eq!(source_file(&root).unwrap(), webm);
+        assert_eq!(cover_file(&root).as_deref(), Some(webp.as_path()));
+
+        let source = Source {
+            id: "item".into(),
+            title: "title".into(),
+            artist: "artist".into(),
+            extension: "webm".into(),
+            bitrate: None,
+            heights: vec![],
+            selected_height: None,
+        };
+        let with_cover = mp3_args(
+            &source,
+            &webm,
+            Some(&webp),
+            &root.join("ready.mp3"),
+            320,
+            "",
+        );
+        assert!(with_cover
+            .windows(2)
+            .any(|pair| pair == [OsStr::new("-i"), webp.as_os_str()]));
+        assert!(with_cover
+            .windows(2)
+            .any(|pair| pair == [OsStr::new("-c:v"), OsStr::new("mjpeg")]));
+
+        let without_cover = mp3_args(&source, &webm, None, &root.join("ready.mp3"), 320, "");
+        assert!(!without_cover
+            .windows(2)
+            .any(|pair| pair == [OsStr::new("-c:v"), OsStr::new("mjpeg")]));
+
+        let jpg = root.join("source.jpg");
+        fs::write(&jpg, b"jpeg").unwrap();
+        assert_eq!(cover_file(&root).as_deref(), Some(jpg.as_path()));
 
         fs::remove_dir_all(root).unwrap();
     }

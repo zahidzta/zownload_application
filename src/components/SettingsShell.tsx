@@ -107,7 +107,7 @@ interface SettingsShellProps {
 }
 
 const fieldClass = 'min-h-11 rounded-control border border-border bg-field px-3 text-body text-text-strong'
-const actionClass = 'rounded-control border border-border px-3 text-small text-accent-text'
+const actionClass = 'rounded-control border border-border px-stack text-body text-accent-text lg:px-3 lg:text-small'
 const linkClass =
   'inline-flex min-h-11 items-center gap-2 rounded-control text-accent-text underline underline-offset-4 hover:text-text-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus'
 
@@ -190,7 +190,7 @@ export function SettingsShell({ locale, onBack, onChangeLanguage, flowStore,
             <path d="m12 5-7 7 7 7M5 12h14" strokeLinecap="round" strokeLinejoin="round" />
           </svg>}
           className="col-start-1 row-start-1 rounded-control text-text hover:text-text-strong" />
-        <div className="col-span-2 mt-stack space-y-stack border-t border-border pt-stack">
+        <div className="col-span-2 mt-section space-y-section border-t border-border pt-section lg:mt-stack lg:space-y-stack lg:pt-stack">
           {actionError && <p role="alert" className="text-small text-danger">{t(locale, 'activity.actionError')}</p>}
           <div className="flex flex-col gap-compact">
             <label htmlFor="settings-language" className="font-medium text-text-strong">{t(locale, 'settings.language')}</label>
@@ -219,7 +219,7 @@ export function SettingsShell({ locale, onBack, onChangeLanguage, flowStore,
             </div>
             {pickerError && <p role="alert" className="text-small text-danger">{t(locale, 'settings.folderError')}</p>}
           </section>
-          <section aria-labelledby="settings-engine-heading" className="space-y-compact border-t border-border pt-stack">
+          <section aria-labelledby="settings-engine-heading" className="space-y-compact border-t border-border pt-section lg:pt-stack">
             <h3 id="settings-engine-heading" className="font-medium text-text-strong">{t(locale, 'settings.engineTitle')}</h3>
             <p className="text-small">{t(locale, 'settings.engineDescription')}</p>
             <div className="flex flex-wrap gap-compact">
@@ -247,7 +247,7 @@ export function SettingsShell({ locale, onBack, onChangeLanguage, flowStore,
             </p>}
             {engineError && <p role="alert" className="text-small text-danger">{t(locale, `errors.${engineError.code}`)}</p>}
           </section>
-          <section aria-labelledby="settings-app-heading" className="space-y-compact border-t border-border pt-stack">
+          <section aria-labelledby="settings-app-heading" className="space-y-compact border-t border-border pt-section lg:pt-stack">
             <h3 id="settings-app-heading" className="font-medium text-text-strong">{t(locale, 'settings.appUpdates')}</h3>
             <p className="text-small">{t(locale, 'settings.appUpdatesDescription')}</p>
             {appUpdateInfo && <p role="status" className="text-small">
@@ -265,7 +265,7 @@ export function SettingsShell({ locale, onBack, onChangeLanguage, flowStore,
                 : t(locale, isAndroid ? 'settings.downloadNewApk' : 'settings.updateApp')}
               disabled={appUpdateBusy} onClick={() => { void flowStore.getState().installAppUpdate() }} className={actionClass} />}
           </section>
-          <section aria-labelledby="settings-developer-heading" className="space-y-compact border-t border-border pt-stack">
+          <section aria-labelledby="settings-developer-heading" className="space-y-compact border-t border-border pt-section lg:pt-stack">
             <h3 id="settings-developer-heading" className="font-medium text-text-strong">{t(locale, 'settings.developer')}</h3>
             <p className="text-small">{t(locale, 'settings.developerOpenSource')}</p>
             <dl className="space-y-compact text-small">

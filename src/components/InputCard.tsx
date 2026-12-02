@@ -33,7 +33,7 @@ export const InputCard = memo(function InputCard({ locale, flowStore }: InputCar
   return (
     <Card
       title={t(locale, 'input.title')}
-      className="min-h-[13.5rem] rounded-card border border-border bg-card p-4 lg:min-h-[15.5rem] lg:p-card"
+      className="min-h-[16.25rem] rounded-card border border-border bg-card p-6 lg:min-h-[15.5rem] lg:p-card"
       headingClassName="sr-only"
     >
       <form noValidate aria-busy={analyzing || undefined} onSubmit={(event) => { event.preventDefault(); void analyze() }}>
@@ -85,7 +85,7 @@ export const InputCard = memo(function InputCard({ locale, flowStore }: InputCar
           </p>
         )}
 
-        <fieldset className="mt-3.5 min-w-0 border-0 p-0 lg:mt-4">
+        <fieldset className="mt-5 min-w-0 border-0 p-0 lg:mt-4">
           <legend className="mb-2 text-small uppercase text-text lg:text-body">
             {t(locale, 'input.formatLabel')}
           </legend>
@@ -112,7 +112,7 @@ export const InputCard = memo(function InputCard({ locale, flowStore }: InputCar
         <button
           type="submit"
           disabled={analyzing}
-          className="mt-3.5 flex min-h-11 w-full items-center justify-center gap-2 rounded-control bg-primary px-4 text-body font-semibold text-white disabled:cursor-wait disabled:bg-primary-disabled disabled:text-primary-disabled-text lg:mt-4"
+          className="mt-5 flex min-h-11 w-full items-center justify-center gap-2 rounded-control bg-primary px-4 text-body font-semibold text-white disabled:cursor-wait disabled:bg-primary-disabled disabled:text-primary-disabled-text lg:mt-4"
         >
           {analyzing && <span aria-hidden="true" className="size-5 animate-spin rounded-full border-[3px] border-primary-disabled-text/40 border-t-primary-disabled-text" />}
           {t(locale, analyzing ? 'input.analyzing' : 'input.convert')}
