@@ -239,7 +239,6 @@ jobs:
           chmod +x scripts/gate-4a/patchelf-preserve-engine.sh
           PATCHELF="$PWD/scripts/gate-4a/patchelf-preserve-engine.sh" \
             NO_STRIP=true \
-            LDAI_COMP=xz \
             npm run tauri -- build --verbose --target x86_64-unknown-linux-gnu --bundles appimage,deb --config "$RUNNER_TEMP/tauri-pr-build.json"
           python3 scripts/gate-4a/release-linux.py unsigned \
             --config src-tauri/tauri.conf.json \
@@ -310,7 +309,6 @@ jobs:
           chmod +x scripts/gate-4a/patchelf-preserve-engine.sh
           PATCHELF="$PWD/scripts/gate-4a/patchelf-preserve-engine.sh" \
             NO_STRIP=true \
-            LDAI_COMP=xz \
             npm run tauri -- build --target x86_64-unknown-linux-gnu --bundles appimage,deb
           python3 scripts/gate-4a/release-linux.py signed \
             --config src-tauri/tauri.conf.json \
