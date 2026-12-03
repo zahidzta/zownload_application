@@ -115,17 +115,54 @@ test('an older analysis cannot replace a newer result or error after an input ed
 test('Back invalidates pending analysis and prevents a late rejection from showing', async () => {
   const transport = createSimulatorTransport()
   const pending = deferred<AnalyzeResult>()
+  let cancels = 0
+  transport.cancelAnalysis = () => {
+    cancels++
+  }
   transport.call = ((command) => {
     if (command === 'analyze_url') return pending.promise
     throw new Error(`Unexpected command: ${command}`)
   }) as AppTransport['call']
   const flow = createDownloadFlowStore(transport)
   flow.getState().setUrl(analysisUrls.single)
+  expect(cancels).toBe(0)
   const analysis = flow.getState().analyze()
   flow.getState().back()
+  expect(cancels).toBe(1)
   pending.reject({ code: 'not_found', detail: 'late' })
   await analysis
   expect(flow.getState()).toMatchObject({ step: 'input', analyzing: false, error: null, result: null })
+  flow.getState().setUrl(analysisUrls.playlist)
+  expect(cancels).toBe(1)
+})
+
+test('editing URL or format during analysis cancels the active request', async () => {
+  const transport = createSimulatorTransport()
+  const first = deferred<AnalyzeResult>()
+  const second = deferred<AnalyzeResult>()
+  let cancels = 0
+  let analyzeCalls = 0
+  transport.cancelAnalysis = () => {
+    cancels++
+  }
+  transport.call = ((command) => {
+    if (command === 'analyze_url') return ++analyzeCalls === 1 ? first.promise : second.promise
+    throw new Error(`Unexpected command: ${command}`)
+  }) as AppTransport['call']
+  const flow = createDownloadFlowStore(transport)
+
+  flow.getState().setUrl(analysisUrls.single)
+  const run1 = flow.getState().analyze()
+  flow.getState().setUrl(analysisUrls.playlist)
+  expect(cancels).toBe(1)
+  first.reject({ code: 'unknown', detail: 'cancelled' })
+  await run1
+
+  const run2 = flow.getState().analyze()
+  flow.getState().setFormat('mp4')
+  expect(cancels).toBe(2)
+  second.reject({ code: 'unknown', detail: 'cancelled' })
+  await run2
 })
 
 test('enqueue blocks duplicate requests and reports a typed rejection in Input', async () => {

@@ -1,7 +1,7 @@
 {
   "bundle": {
     "resources": {
-      "resources/windows-engine/yt-dlp.exe": "binaries/yt-dlp.exe",
+      "resources/windows-engine/yt-dlp_win.zip": "binaries/yt-dlp_win.zip",
       "resources/windows-engine/ffmpeg.exe": "binaries/ffmpeg.exe",
       "resources/windows-engine/qjs.exe": "binaries/qjs.exe"
     }

@@ -39,7 +39,17 @@ fn main() {
         return;
     }
     assert!(args.contains(&"--no-playlist".into()));
-    let url = args.last().unwrap();
+    let url = if let Some(pos) = args.iter().position(|arg| arg == "--load-info-json") {
+        let info = fs::read_to_string(&args[pos + 1]).unwrap();
+        let marker = "\"webpage_url\":\"";
+        info.split(marker)
+            .nth(1)
+            .and_then(|rest| rest.split('"').next())
+            .unwrap_or("https://example.com/cached")
+            .to_owned()
+    } else {
+        args.last().unwrap().clone()
+    };
     let id = url.rsplit('/').next().unwrap();
     if args.contains(&"--dump-single-json".into()) {
         println!("{{\"id\":\"{id}\",\"title\":\"{id}\",\"ext\":\"mp4\",\"formats\":[{{\"ext\":\"mp4\",\"height\":240,\"vcodec\":\"h264\"}}]}}");
@@ -54,6 +64,14 @@ fn main() {
         std::process::exit(4);
     }
     let output = PathBuf::from(&args[args.iter().position(|arg| arg == "-o").unwrap() + 1].replace("%(ext)s", "mp4"));
+    if args.iter().any(|arg| arg == "--write-info-json") {
+        let info_path = output.parent().unwrap().join("source.info.json");
+        fs::write(
+            info_path,
+            format!("{{\"id\":\"{id}\",\"title\":\"{id}\",\"ext\":\"mp4\",\"height\":240,\"formats\":[{{\"ext\":\"mp4\",\"height\":240,\"vcodec\":\"h264\"}}]}}"),
+        )
+        .unwrap();
+    }
     let partial = output.with_extension("mp4.part");
     let offset = partial.metadata().map(|file| file.len()).unwrap_or(0);
     if offset == 0 {

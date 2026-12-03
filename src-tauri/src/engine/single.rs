@@ -5,7 +5,10 @@
 //! owned by 2C-03; this module owns its child tree and its private files.
 
 use super::{
-    analysis::{self, PlaylistEntry},
+    analysis::{
+        self, deserialize_opt_f64, deserialize_opt_string, deserialize_opt_u32,
+        deserialize_opt_vec, is_json_syntax_error, nonempty_str, PlaylistEntry, RawFormat,
+    },
     process::{RunError, Supervisor},
     EnginePaths,
 };
@@ -14,18 +17,20 @@ use crate::{
     persistence::paths::DownloadPaths,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::{
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
-    sync::{atomic::AtomicBool, Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 use url::Url;
 
-const PROBE_LIMIT: usize = 16 * 1024 * 1024;
+const INFO_JSON_LIMIT: u64 = 16 * 1024 * 1024;
 const DIAGNOSTIC_LIMIT: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(60 * 60 * 4);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(180);
@@ -69,6 +74,7 @@ struct Source {
     extension: String,
     bitrate: Option<f64>,
     heights: Vec<u32>,
+    selected_height: Option<u32>,
 }
 
 fn error(code: ErrorCode, detail: impl Into<String>) -> AppError {
@@ -162,7 +168,8 @@ fn common(paths: &EnginePaths) -> Vec<OsString> {
         "--ignore-config".into(),
         "--no-plugin-dirs".into(),
         "--no-remote-components".into(),
-        "--no-cache-dir".into(),
+        "--cache-dir".into(),
+        paths.yt_dlp_cache_dir().into_os_string(),
         "--no-js-runtimes".into(),
         "--js-runtimes".into(),
         runtime,
@@ -176,49 +183,60 @@ fn common(paths: &EnginePaths) -> Vec<OsString> {
     ]
 }
 
-fn probe_args(paths: &EnginePaths, request: &DownloadRequest) -> Vec<OsString> {
-    let mut args = common(paths);
-    args.extend([
-        "-f".into(),
-        "ba/b".into(),
-        "--dump-single-json".into(),
-        "--skip-download".into(),
-        "--".into(),
-        request.url.clone().into(),
-    ]);
-    args
+#[derive(Deserialize)]
+struct RawSource {
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    id: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    title: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    artist: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    creator: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    uploader: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    author: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
+    ext: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_f64")]
+    abr: Option<f64>,
+    #[serde(default, deserialize_with = "deserialize_opt_f64")]
+    tbr: Option<f64>,
+    #[serde(default, deserialize_with = "deserialize_opt_u32")]
+    height: Option<u32>,
+    #[serde(default, deserialize_with = "deserialize_opt_vec")]
+    formats: Option<Vec<Option<RawFormat>>>,
 }
 
-fn source_from_json(bytes: &[u8]) -> Result<Source, AppError> {
-    let value: Value = serde_json::from_slice(bytes).map_err(|cause| {
+fn source_from_json_classified(bytes: &[u8], broken: &mut bool) -> Result<Source, AppError> {
+    let raw: RawSource = serde_json::from_slice(bytes).map_err(|cause| {
+        if is_json_syntax_error(&cause) {
+            *broken = true;
+        }
         error(
             ErrorCode::Unknown,
             format!("invalid source metadata: {cause}"),
         )
     })?;
-    let text = |key: &str| {
-        value
-            .get(key)
-            .and_then(Value::as_str)
-            .filter(|text| !text.trim().is_empty())
-    };
-    let title = text("title").ok_or_else(|| error(ErrorCode::Unknown, "source has no title"))?;
-    let id = text("id").ok_or_else(|| error(ErrorCode::Unknown, "source has no id"))?;
-    let artist = ["artist", "creator", "uploader", "author"]
+    let title =
+        nonempty_str(&raw.title).ok_or_else(|| error(ErrorCode::Unknown, "source has no title"))?;
+    let id = nonempty_str(&raw.id).ok_or_else(|| error(ErrorCode::Unknown, "source has no id"))?;
+    let artist = [&raw.artist, &raw.creator, &raw.uploader, &raw.author]
         .into_iter()
-        .find_map(text)
+        .find_map(nonempty_str)
         .unwrap_or("");
-    let mut heights = value
-        .get("formats")
-        .and_then(Value::as_array)
+    let mut heights = raw
+        .formats
+        .as_deref()
         .into_iter()
         .flatten()
+        .flatten()
         .filter(|format| {
-            format.get("vcodec").and_then(Value::as_str) != Some("none")
-                && format.get("ext").and_then(Value::as_str) != Some("mhtml")
+            nonempty_str(&format.vcodec) != Some("none")
+                && nonempty_str(&format.ext) != Some("mhtml")
         })
-        .filter_map(|format| format.get("height").and_then(Value::as_u64))
-        .filter_map(|height| u32::try_from(height).ok())
+        .filter_map(|format| format.height)
         .filter(|height| *height > 0)
         .collect::<Vec<_>>();
     heights.sort_unstable();
@@ -227,12 +245,10 @@ fn source_from_json(bytes: &[u8]) -> Result<Source, AppError> {
         id: id.into(),
         title: title.into(),
         artist: artist.into(),
-        extension: text("ext").unwrap_or("").into(),
-        bitrate: value
-            .get("abr")
-            .or_else(|| value.get("tbr"))
-            .and_then(Value::as_f64),
+        extension: nonempty_str(&raw.ext).unwrap_or("").into(),
+        bitrate: raw.abr.or(raw.tbr),
         heights,
+        selected_height: raw.height.filter(|height| *height > 0),
     })
 }
 
@@ -253,9 +269,9 @@ fn chosen_height(requested: u32, heights: &[u32]) -> Result<u32, AppError> {
 fn download_args(
     paths: &EnginePaths,
     request: &DownloadRequest,
-    source: &Source,
     work_dir: &Path,
     height: Option<u32>,
+    cached_info_path: Option<&Path>,
 ) -> Vec<OsString> {
     let mut args = common(paths);
     args.extend([
@@ -264,20 +280,26 @@ fn download_args(
         "--continue".into(),
         "--part".into(),
         "--newline".into(),
+        "--progress".into(),
         "--progress-template".into(),
         PROGRESS.into(),
         "--progress-template".into(),
         "postprocess:ZP2|%(progress.postprocessor)s|%(progress.status)s".into(),
         "--no-overwrites".into(),
-        "--write-thumbnail".into(),
-        "--convert-thumbnails".into(),
-        "jpg".into(),
         "-o".into(),
         work_dir.join("source.%(ext)s").as_os_str().into(),
     ]);
+    if cached_info_path.is_none() {
+        args.extend([
+            "--write-info-json".into(),
+            "--no-simulate".into(),
+            "--print".into(),
+            "before_dl:ZP0|%(id)s|%(title)s".into(),
+        ]);
+    }
     match (request.format, &request.quality) {
         (Format::Mp3, Quality::Audio { .. } | Quality::Max | Quality::Min) => {
-            args.extend(["-f".into(), "ba/b".into()]);
+            args.extend(["--write-thumbnail".into(), "-f".into(), "ba/b".into()]);
         }
         (Format::Mp4, Quality::Max | Quality::Min) => {
             let selector = if request.quality == Quality::Max {
@@ -300,19 +322,33 @@ fn download_args(
                 "%(artist,creator,uploader|)s:%(meta_artist)s".into(),
             ]);
         }
-        (Format::Mp4, Quality::Video { .. }) => {
-            let selected = height.expect("validated height");
+        (Format::Mp4, Quality::Video { height: requested }) => {
+            if let Some(selected) = height {
+                args.extend([
+                    "-f".into(),
+                    format!("bv*[height={selected}]+ba/b[height={selected}]").into(),
+                    "--merge-output-format".into(),
+                    "mp4".into(),
+                    "--recode-video".into(),
+                    "mp4".into(),
+                    "--postprocessor-args".into(),
+                    "Merger+ffmpeg_o:-c:a aac".into(),
+                    "--postprocessor-args".into(),
+                    format!("VideoConvertor+ffmpeg_o:-vf scale=-2:{selected}").into(),
+                ]);
+            } else {
+                args.extend([
+                    "-f".into(),
+                    format!("bv*[height<={requested}]+ba/b[height<={requested}]").into(),
+                    "--merge-output-format".into(),
+                    "mp4".into(),
+                    "--recode-video".into(),
+                    "mp4".into(),
+                    "--postprocessor-args".into(),
+                    "Merger+ffmpeg_o:-c:a aac".into(),
+                ]);
+            }
             args.extend([
-                "-f".into(),
-                format!("bv*[height={selected}]+ba/b[height={selected}]").into(),
-                "--merge-output-format".into(),
-                "mp4".into(),
-                "--recode-video".into(),
-                "mp4".into(),
-                "--postprocessor-args".into(),
-                "Merger+ffmpeg_o:-c:a aac".into(),
-                "--postprocessor-args".into(),
-                format!("VideoConvertor+ffmpeg_o:-vf scale=-2:{selected}").into(),
                 "--embed-metadata".into(),
                 "--embed-thumbnail".into(),
                 "--parse-metadata".into(),
@@ -323,8 +359,11 @@ fn download_args(
         }
         _ => unreachable!("request checked before argument construction"),
     }
-    let _ = source;
-    args.extend(["--".into(), request.url.clone().into()]);
+    if let Some(info_path) = cached_info_path {
+        args.extend(["--load-info-json".into(), info_path.as_os_str().into()]);
+    } else {
+        args.extend(["--".into(), request.url.clone().into()]);
+    }
     args
 }
 
@@ -361,6 +400,19 @@ impl Lines {
             return;
         };
         let line = line.trim_end_matches('\r');
+        if let Some(rest) = line.strip_prefix("ZP0|") {
+            if let Some((id, title)) = rest.split_once('|') {
+                let id = id.trim();
+                if !id.is_empty() && self.expected_id.is_none() {
+                    self.expected_id = Some(id.to_owned());
+                }
+                let title = title.trim();
+                if !title.is_empty() {
+                    observe(Observation::Title(crate::format_display_title(None, title)));
+                }
+            }
+            return;
+        }
         // yt-dlp may convert a thumbnail before it starts transferring media.
         // Keep Stop available until the media progress stream has finished.
         if self.media_finished
@@ -449,6 +501,14 @@ fn safe_title(title: &str) -> String {
     }
 }
 
+const THUMBNAIL_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "avif", "bmp"];
+const SUPPORTED_COVER_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp"];
+
+fn is_ext_in(ext: &str, list: &[&str]) -> bool {
+    list.iter()
+        .any(|candidate| ext.eq_ignore_ascii_case(candidate))
+}
+
 fn source_file(work_dir: &Path) -> Result<PathBuf, AppError> {
     fs::read_dir(work_dir)
         .map_err(io_error)?
@@ -456,32 +516,56 @@ fn source_file(work_dir: &Path) -> Result<PathBuf, AppError> {
         .map(|entry| entry.path())
         .find(|path| {
             path.file_stem().is_some_and(|stem| stem == "source")
-                && path
-                    .extension()
-                    .is_some_and(|ext| ext != "jpg" && ext != "part")
+                && path.extension().and_then(OsStr::to_str).is_some_and(|ext| {
+                    !is_ext_in(ext, &["part", "json", "ytdl"]) && !is_ext_in(ext, THUMBNAIL_EXTS)
+                })
         })
         .ok_or_else(|| error(ErrorCode::Unknown, "download produced no source file"))
+}
+
+fn cover_file(work_dir: &Path) -> Option<PathBuf> {
+    let entries = fs::read_dir(work_dir).ok()?;
+    let mut best: Option<(usize, PathBuf)> = None;
+    for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
+        if path.file_stem() != Some(OsStr::new("source")) || !path.is_file() {
+            continue;
+        }
+        let Some(ext) = path.extension().and_then(OsStr::to_str) else {
+            continue;
+        };
+        let Some(rank) = SUPPORTED_COVER_EXTS
+            .iter()
+            .position(|candidate| ext.eq_ignore_ascii_case(candidate))
+        else {
+            continue;
+        };
+        if best.as_ref().is_none_or(|(best_rank, _)| rank < *best_rank) {
+            best = Some((rank, path));
+        }
+    }
+    best.map(|(_, path)| path)
 }
 
 fn mp3_args(
     source: &Source,
     input: &Path,
-    cover: &Path,
+    cover: Option<&Path>,
     output: &Path,
     bitrate: u32,
     album: &str,
 ) -> Vec<OsString> {
+    let cover = cover.filter(|path| path.is_file());
     let mut args: Vec<OsString> = vec![
         "-nostdin".into(),
         "-y".into(),
         "-i".into(),
         input.as_os_str().into(),
     ];
-    if cover.is_file() {
+    if let Some(cover) = cover {
         args.extend(["-i".into(), cover.as_os_str().into()]);
     }
     args.extend(["-map".into(), "0:a:0".into()]);
-    if cover.is_file() {
+    if cover.is_some() {
         args.extend([
             "-map".into(),
             "1:v:0".into(),
@@ -529,7 +613,7 @@ fn mp3_args(
 
 fn mp4_tag_args(source: &Source, input: &Path, output: &Path, album: &str) -> Vec<OsString> {
     // yt-dlp's selected derivative can carry a different embedded title than
-    // the analyzed item. Copy every stream, including the JPEG cover, and set
+    // the analyzed item. Copy every stream, including the embedded cover, and set
     // the same title and creator used by the Queue and History.
     let mut args: Vec<OsString> = vec![
         "-nostdin".into(),
@@ -846,6 +930,27 @@ pub(crate) fn run_single_classified(
     persist: &mut dyn FnMut(&DownloadPaths) -> Result<(), AppError>,
     broken: &mut bool,
 ) -> Result<Completed, AppError> {
+    run_single_with_cache_classified(
+        paths, supervisor, disk, app_data, queue_id, request, None, cancel, observe, persist,
+        &mut false, broken,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_single_with_cache_classified(
+    paths: &EnginePaths,
+    supervisor: &Supervisor,
+    disk: &mut DownloadPaths,
+    app_data: &Path,
+    queue_id: &str,
+    request: &DownloadRequest,
+    cached_info: Option<&[u8]>,
+    cancel: &AtomicBool,
+    observe: Arc<dyn Fn(Observation) + Send + Sync>,
+    persist: &mut dyn FnMut(&DownloadPaths) -> Result<(), AppError>,
+    cache_invalidated: &mut bool,
+    broken: &mut bool,
+) -> Result<Completed, AppError> {
     if request.is_playlist {
         return Err(error(
             ErrorCode::Unknown,
@@ -853,8 +958,21 @@ pub(crate) fn run_single_classified(
         ));
     }
     run_media_classified(
-        paths, supervisor, disk, app_data, queue_id, request, None, None, cancel, observe, persist,
-        broken, false,
+        paths,
+        supervisor,
+        disk,
+        app_data,
+        queue_id,
+        request,
+        None,
+        None,
+        cached_info,
+        cancel,
+        observe,
+        persist,
+        cache_invalidated,
+        broken,
+        false,
     )
 }
 
@@ -929,9 +1047,11 @@ pub(crate) fn run_playlist_entry_classified(
         &entry_request,
         Some(playlist_title),
         Some(index),
+        None,
         cancel,
         observe,
         persist,
+        &mut false,
         broken,
         zip_mode,
     );
@@ -942,6 +1062,25 @@ pub(crate) fn run_playlist_entry_classified(
     result
 }
 
+fn read_source_info_json(work_dir: &Path, broken: &mut bool) -> Result<Source, AppError> {
+    let info_path = work_dir.join("source.info.json");
+    let meta = fs::symlink_metadata(&info_path).map_err(|cause| {
+        if cause.kind() == io::ErrorKind::NotFound {
+            *broken = true;
+            error(ErrorCode::Unknown, "download produced no metadata")
+        } else {
+            io_error(cause)
+        }
+    })?;
+    if !meta.file_type().is_file() || meta.len() > INFO_JSON_LIMIT {
+        *broken = true;
+        return Err(error(ErrorCode::Unknown, "invalid source metadata file"));
+    }
+    let bytes = fs::read(&info_path).map_err(io_error)?;
+    source_from_json_classified(&bytes, broken)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run_media_classified(
     paths: &EnginePaths,
     supervisor: &Supervisor,
@@ -951,14 +1090,17 @@ fn run_media_classified(
     request: &DownloadRequest,
     playlist_title: Option<&str>,
     entry_index: Option<usize>,
+    cached_info: Option<&[u8]>,
     cancel: &AtomicBool,
     observe: Arc<dyn Fn(Observation) + Send + Sync>,
     persist: &mut dyn FnMut(&DownloadPaths) -> Result<(), AppError>,
+    cache_invalidated: &mut bool,
     broken: &mut bool,
     zip_mode: bool,
 ) -> Result<Completed, AppError> {
     valid_request(request)?;
     ensure_work_dir(disk, app_data, queue_id, entry_index)?;
+    super::ensure_yt_dlp_cache_dir(paths);
     if disk.reserved_path.is_some() {
         disk.clear_reserved().map_err(io_error)?;
         persist(disk)?;
@@ -972,63 +1114,130 @@ fn run_media_classified(
         clear_unmarked_media(&disk.work_dir)?;
     }
     let result = (|| {
-        let metadata = supervisor
-            .run(
-                &paths.yt_dlp,
-                &probe_args(paths, request),
-                PROBE_TIMEOUT,
-                PROBE_LIMIT,
-                cancel,
-            )
-            .map_err(|error| {
-                *broken = analysis::run_failure_is_breakage(&error);
-                run_error(error)
-            })?;
-        if !metadata.status.success() {
-            *broken = analysis::nonzero_is_breakage(metadata.status.code(), &metadata.stderr);
-            return Err(download_failure(&metadata.stderr, metadata.status.code()));
-        }
-        if serde_json::from_slice::<serde_json::Value>(&metadata.stdout).is_err() {
-            *broken = true;
-        }
-        let mut source = source_from_json(&metadata.stdout)?;
-        let display_title = crate::format_display_title(Some(&source.artist), &source.title);
-        observe(Observation::Title(display_title.clone()));
-        let height = match request.quality {
-            Quality::Video { height } => Some(chosen_height(height, &source.heights)?),
-            _ => None,
-        };
-        let parser = Arc::new(Mutex::new(Lines {
-            expected_id: Some(source.id.clone()),
-            ..Lines::default()
-        }));
-        let sink: Arc<dyn Fn(&[u8]) + Send + Sync> = {
-            let parser = Arc::clone(&parser);
-            let observe = Arc::clone(&observe);
-            Arc::new(move |chunk| {
-                if let Ok(mut parser) = parser.lock() {
-                    parser.feed(chunk, observe.as_ref());
+        let mut resolved: Option<(Source, Option<u32>)> = None;
+
+        if let Some(bytes) = cached_info {
+            let mut unused_broken = false;
+            if let Ok(source) = source_from_json_classified(bytes, &mut unused_broken) {
+                let height = match request.quality {
+                    Quality::Video { height } => Some(chosen_height(height, &source.heights)?),
+                    _ => None,
+                };
+                let display_title =
+                    crate::format_display_title(Some(&source.artist), &source.title);
+                observe(Observation::Title(display_title));
+                let cached_path = disk.work_dir.join("cached-info.json");
+                if fs::write(&cached_path, bytes).is_ok() {
+                    let parser = Arc::new(Mutex::new(Lines {
+                        expected_id: Some(source.id.clone()),
+                        ..Lines::default()
+                    }));
+                    let sink: Arc<dyn Fn(&[u8]) + Send + Sync> = {
+                        let parser = Arc::clone(&parser);
+                        let observe = Arc::clone(&observe);
+                        Arc::new(move |chunk| {
+                            if let Ok(mut parser) = parser.lock() {
+                                parser.feed(chunk, observe.as_ref());
+                            }
+                        })
+                    };
+                    let args =
+                        download_args(paths, request, &disk.work_dir, height, Some(&cached_path));
+                    let run = supervisor.run_observed(
+                        &paths.yt_dlp,
+                        &args,
+                        TIMEOUT,
+                        DIAGNOSTIC_LIMIT,
+                        cancel,
+                        sink,
+                    );
+                    let _ = fs::remove_file(&cached_path);
+                    match run {
+                        Ok(output) if output.status.success() => {
+                            resolved = Some((source, height));
+                        }
+                        Ok(output) => {
+                            let failure = download_failure(&output.stderr, output.status.code());
+                            if cancel.load(Ordering::SeqCst)
+                                || matches!(
+                                    failure.code,
+                                    ErrorCode::DiskFull | ErrorCode::PermissionDenied
+                                )
+                            {
+                                *broken = analysis::nonzero_is_breakage(
+                                    output.status.code(),
+                                    &output.stderr,
+                                );
+                                return Err(failure);
+                            }
+                            *cache_invalidated = true;
+                            *broken = false;
+                        }
+                        Err(cause) => {
+                            let failure = run_error(cause);
+                            if cancel.load(Ordering::SeqCst)
+                                || matches!(
+                                    failure.code,
+                                    ErrorCode::DiskFull | ErrorCode::PermissionDenied
+                                )
+                            {
+                                *broken = true;
+                                return Err(failure);
+                            }
+                            *cache_invalidated = true;
+                            *broken = false;
+                        }
+                    }
                 }
-            })
-        };
-        let args = download_args(paths, request, &source, &disk.work_dir, height);
-        let result = supervisor
-            .run_observed(
-                &paths.yt_dlp,
-                &args,
-                TIMEOUT,
-                DIAGNOSTIC_LIMIT,
-                cancel,
-                sink,
-            )
-            .map_err(|error| {
-                *broken = analysis::run_failure_is_breakage(&error);
-                run_error(error)
-            })?;
-        if !result.status.success() {
-            *broken = analysis::nonzero_is_breakage(result.status.code(), &result.stderr);
-            return Err(download_failure(&result.stderr, result.status.code()));
+            } else {
+                *cache_invalidated = true;
+            }
         }
+
+        let (mut source, height, display_title) = if let Some((source, height)) = resolved {
+            let display_title = crate::format_display_title(Some(&source.artist), &source.title);
+            (source, height, display_title)
+        } else {
+            let _ = fs::remove_file(disk.work_dir.join("source.info.json"));
+            let parser = Arc::new(Mutex::new(Lines::default()));
+            let sink: Arc<dyn Fn(&[u8]) + Send + Sync> = {
+                let parser = Arc::clone(&parser);
+                let observe = Arc::clone(&observe);
+                Arc::new(move |chunk| {
+                    if let Ok(mut parser) = parser.lock() {
+                        parser.feed(chunk, observe.as_ref());
+                    }
+                })
+            };
+            let args = download_args(paths, request, &disk.work_dir, None, None);
+            let result = supervisor
+                .run_observed(
+                    &paths.yt_dlp,
+                    &args,
+                    TIMEOUT,
+                    DIAGNOSTIC_LIMIT,
+                    cancel,
+                    sink,
+                )
+                .map_err(|error| {
+                    *broken = analysis::run_failure_is_breakage(&error);
+                    run_error(error)
+                })?;
+            if !result.status.success() {
+                *broken = analysis::nonzero_is_breakage(result.status.code(), &result.stderr);
+                return Err(download_failure(&result.stderr, result.status.code()));
+            }
+            let source = read_source_info_json(&disk.work_dir, broken)?;
+            let height = match request.quality {
+                Quality::Video { height: requested } => source
+                    .selected_height
+                    .or_else(|| chosen_height(requested, &source.heights).ok()),
+                _ => None,
+            };
+            let display_title = crate::format_display_title(Some(&source.artist), &source.title);
+            observe(Observation::Title(display_title.clone()));
+            (source, height, display_title)
+        };
         observe(Observation::PostProcessing);
         let stage = match (request.format, &request.quality) {
             (Format::Mp3, quality) => {
@@ -1047,17 +1256,38 @@ fn run_media_classified(
                     source.bitrate = Some(inspect_mp3_bitrate(paths, supervisor, &input, cancel)?);
                 }
                 let output = disk.work_dir.join("ready.mp3");
+                let cover = cover_file(&disk.work_dir);
                 let args = mp3_args(
                     &source,
                     &input,
-                    &disk.work_dir.join("source.jpg"),
+                    cover.as_deref(),
                     &output,
                     bitrate,
                     playlist_title.unwrap_or(""),
                 );
-                let result = supervisor
+                let mut result = supervisor
                     .run(&paths.ffmpeg, &args, TIMEOUT, DIAGNOSTIC_LIMIT, cancel)
                     .map_err(run_error)?;
+                if !result.status.success() && cover.is_some() && !cancel.load(Ordering::SeqCst) {
+                    let _ = fs::remove_file(&output);
+                    let retry_args = mp3_args(
+                        &source,
+                        &input,
+                        None,
+                        &output,
+                        bitrate,
+                        playlist_title.unwrap_or(""),
+                    );
+                    result = supervisor
+                        .run(
+                            &paths.ffmpeg,
+                            &retry_args,
+                            TIMEOUT,
+                            DIAGNOSTIC_LIMIT,
+                            cancel,
+                        )
+                        .map_err(run_error)?;
+                }
                 if !result.status.success() {
                     return Err(download_failure(&result.stderr, result.status.code()));
                 }
@@ -1138,7 +1368,7 @@ mod tests {
             yt_dlp: "C:/Data/yt-dlp.exe".into(),
             ffmpeg: "C:/Data/ffmpeg.exe".into(),
             quickjs: "C:/Data/qjs.exe".into(),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(target_os = "macos")]
             ffprobe: "C:/Data/ffprobe".into(),
         };
         let request = DownloadRequest {
@@ -1155,21 +1385,59 @@ mod tests {
             extension: "mp4".into(),
             bitrate: None,
             heights: vec![360, 720],
+            selected_height: Some(720),
         };
         let args = download_args(
             &paths,
             &request,
-            &source,
             Path::new("C:/Data/partial"),
             Some(720),
+            None,
         );
         assert_eq!(args.first().unwrap(), "--ignore-config");
         assert_eq!(args[args.len() - 2], "--");
         assert_eq!(args.last().unwrap(), &OsString::from(&request.url));
+        assert!(!args.contains(&OsString::from("--no-cache-dir")));
+        let expected_cache = paths.yt_dlp_cache_dir();
+        assert!(args.windows(2).any(|pair| pair
+            == [
+                OsString::from("--cache-dir"),
+                expected_cache.as_os_str().into()
+            ]));
         assert!(args.contains(&OsString::from("--no-playlist")));
         assert!(args.contains(&OsString::from("Merger+ffmpeg_o:-c:a aac")));
         assert!(args.contains(&OsString::from("VideoConvertor+ffmpeg_o:-vf scale=-2:720")));
         assert!(args.contains(&OsString::from("bv*[height=720]+ba/b[height=720]")));
+
+        let uncached_args =
+            download_args(&paths, &request, Path::new("C:/Data/partial"), None, None);
+        assert!(uncached_args.contains(&OsString::from("bv*[height<=720]+ba/b[height<=720]")));
+        assert!(uncached_args.contains(&OsString::from("--write-info-json")));
+        assert!(uncached_args.contains(&OsString::from("--no-simulate")));
+        assert!(uncached_args.windows(2).any(|pair| pair
+            == [
+                OsString::from("--print"),
+                OsString::from("before_dl:ZP0|%(id)s|%(title)s")
+            ]));
+        assert!(!uncached_args.iter().any(|arg| arg
+            .to_string_lossy()
+            .contains("VideoConvertor+ffmpeg_o:-vf scale")));
+
+        let cached_args = download_args(
+            &paths,
+            &request,
+            Path::new("C:/Data/partial"),
+            Some(720),
+            Some(Path::new("C:/Data/partial/cached-info.json")),
+        );
+        assert!(cached_args.windows(2).any(|pair| {
+            pair == [
+                OsString::from("--load-info-json"),
+                OsString::from("C:/Data/partial/cached-info.json"),
+            ]
+        }));
+        assert!(!cached_args.contains(&OsString::from("--")));
+        assert!(!cached_args.contains(&OsString::from(&request.url)));
         let tags = mp4_tag_args(
             &source,
             Path::new("C:/Data/partial/source.mp4"),
@@ -1186,29 +1454,30 @@ mod tests {
         for flag in [
             "--continue",
             "--part",
+            "--progress",
             "--embed-metadata",
             "--embed-thumbnail",
-            "--convert-thumbnails",
             "--parse-metadata",
             "--no-overwrites",
         ] {
             assert!(args.contains(&OsString::from(flag)), "missing {flag}");
         }
+        assert!(uncached_args.contains(&OsString::from("--progress")));
+        assert!(!args.contains(&OsString::from("--convert-thumbnails")));
+        assert!(!args.contains(&OsString::from("--write-thumbnail")));
         assert_eq!(chosen_height(1080, &source.heights).unwrap(), 720);
         assert!(chosen_height(240, &source.heights).is_err());
         let records = Arc::new(Mutex::new(Vec::new()));
         let collected = Arc::clone(&records);
-        let mut parser = Lines {
-            expected_id: Some("item".into()),
-            ..Lines::default()
-        };
+        let mut parser = Lines::default();
         parser.feed(
-            b"ZP2|ThumbnailsConvertor|started\nZP1|wrong|downloading|1|10\nZP1|item|downloading|5|10\nZP1|item|downloading|oops|10\nZP1|item|finished|10|10\nZP2|Metadata|started\n",
+            b"ZP0|item|Sample Track\nZP2|ThumbnailsConvertor|started\nZP1|wrong|downloading|1|10\nZP1|item|downloading|5|10\nZP1|item|downloading|oops|10\nZP1|item|finished|10|10\nZP2|Metadata|started\n",
             &move |event| collected.lock().unwrap().push(event),
         );
         assert_eq!(
             *records.lock().unwrap(),
             vec![
+                Observation::Title("Sample Track".into()),
                 Observation::Downloaded {
                     bytes: 5,
                     total: 10,
@@ -1233,12 +1502,13 @@ mod tests {
             extension: "mp3".into(),
             bitrate: Some(128.0),
             heights: vec![],
+            selected_height: None,
         };
         let make = |source: &Source| {
             mp3_args(
                 source,
                 Path::new("source.mp3"),
-                Path::new("missing.jpg"),
+                Some(Path::new("missing.jpg")),
                 Path::new("ready.mp3"),
                 192,
                 "",
@@ -1268,18 +1538,15 @@ mod tests {
             yt_dlp: "C:/Data/yt-dlp.exe".into(),
             ffmpeg: "C:/Data/ffmpeg.exe".into(),
             quickjs: "C:/Data/qjs.exe".into(),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(target_os = "macos")]
             ffprobe: "C:/Data/ffprobe".into(),
         };
-        let args = download_args(
-            &paths,
-            &download,
-            &source,
-            Path::new("C:/Data/partial"),
-            None,
-        );
+        let args = download_args(&paths, &download, Path::new("C:/Data/partial"), None, None);
         assert!(args.windows(2).any(|pair| pair == ["-f", "ba/b"]));
         assert!(args.contains(&OsString::from("--no-playlist")));
+        assert!(args.contains(&OsString::from("--progress")));
+        assert!(args.contains(&OsString::from("--write-thumbnail")));
+        assert!(!args.contains(&OsString::from("--convert-thumbnails")));
         assert_eq!(args[args.len() - 2], "--");
         assert_eq!(
             ffmpeg_mp3_bitrate(
@@ -1295,7 +1562,7 @@ mod tests {
             yt_dlp: "C:/Data/engine/yt-dlp.exe".into(),
             ffmpeg: "C:/Data/engine/ffmpeg.exe".into(),
             quickjs: "C:/Data/engine/qjs.exe".into(),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(target_os = "macos")]
             ffprobe: "C:/Data/engine/ffprobe".into(),
         };
         let source = Source {
@@ -1305,6 +1572,7 @@ mod tests {
             extension: "wav".into(),
             bitrate: None,
             heights: vec![240, 720],
+            selected_height: None,
         };
         for (format, quality, expected) in [
             (Format::Mp4, Quality::Max, "bv*+ba/b"),
@@ -1322,8 +1590,8 @@ mod tests {
             let args = download_args(
                 &paths,
                 &request,
-                &source,
                 Path::new("C:/Data/work/entry-0"),
+                None,
                 None,
             );
             assert!(args.windows(2).any(|pair| pair == ["-f", expected]));
@@ -1338,7 +1606,7 @@ mod tests {
                 let tags = mp3_args(
                     &source,
                     Path::new("source.wav"),
-                    Path::new("missing.jpg"),
+                    Some(Path::new("missing.jpg")),
                     Path::new("ready.mp3"),
                     bitrate,
                     "Playlist",
@@ -1529,6 +1797,216 @@ mod tests {
             fs::read(root.join("source.mp4.part")).unwrap(),
             b"resumable bytes"
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn cached_info_uses_single_load_spawn_and_falls_back_on_403_without_breakage() {
+        let root =
+            std::env::temp_dir().join(format!("zownload-single-cache-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let app_data = root.join("app-data");
+        let stub = root.join("yt-dlp.exe");
+        let stub_src = root.join("stub.rs");
+        fs::write(
+            &stub_src,
+            r##"// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 zahidzta
+use std::{env, fs, io::Write, path::PathBuf};
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("-nostdin") {
+        let input = &args[args.iter().position(|a| a == "-i").unwrap() + 1];
+        fs::copy(input, args.last().unwrap()).unwrap();
+        return;
+    }
+    let trace = env::var_os("ZOWNLOAD_CACHE_TEST_TRACE").unwrap();
+    let mut log = fs::OpenOptions::new().create(true).append(true).open(trace).unwrap();
+    if let Some(pos) = args.iter().position(|a| a == "--load-info-json") {
+        writeln!(log, "CACHED|{}", args[pos + 1]).unwrap();
+        if env::var_os("ZOWNLOAD_CACHE_TEST_FAIL_403").is_some() {
+            eprintln!("ERROR: HTTP Error 403: Forbidden");
+            std::process::exit(1);
+        }
+    } else {
+        writeln!(log, "LIVE|{}", args.last().unwrap()).unwrap();
+    }
+    let out = PathBuf::from(&args[args.iter().position(|a| a == "-o").unwrap() + 1].replace("%(ext)s", "mp4"));
+    if args.iter().any(|a| a == "--write-info-json") {
+        fs::write(
+            out.parent().unwrap().join("source.info.json"),
+            r#"{"id":"v1","title":"Cached Video","artist":"Artist","ext":"mp4","height":720,"formats":[{"height":720,"vcodec":"h264"}]}"#,
+        )
+        .unwrap();
+    }
+    fs::write(&out, b"fake mp4 payload").unwrap();
+    println!("ZP1|v1|downloading|16|16");
+    println!("ZP1|v1|finished|16|16");
+}
+"##,
+        )
+        .unwrap();
+        assert!(std::process::Command::new("rustc")
+            .arg(&stub_src)
+            .arg("-o")
+            .arg(&stub)
+            .status()
+            .unwrap()
+            .success());
+
+        let paths = EnginePaths {
+            yt_dlp: stub.clone(),
+            ffmpeg: stub,
+            quickjs: root.join("qjs.exe"),
+        };
+        let supervisor = Supervisor::install().unwrap();
+        let cached_json = br#"{"id":"v1","title":"Cached Video","artist":"Artist","ext":"mp4","formats":[{"height":720,"vcodec":"h264"}]}"#;
+        let request = DownloadRequest {
+            url: "https://example.com/watch?v=v1".into(),
+            format: Format::Mp4,
+            quality: Quality::Video { height: 720 },
+            is_playlist: false,
+        };
+
+        let trace = root.join("trace.txt");
+        std::env::set_var("ZOWNLOAD_CACHE_TEST_TRACE", &trace);
+        std::env::remove_var("ZOWNLOAD_CACHE_TEST_FAIL_403");
+
+        let id1 = uuid::Uuid::new_v4().to_string();
+        let mut disk1 = DownloadPaths::new(
+            &id1,
+            &app_data,
+            Some(&root.join("out")),
+            &root.join("Downloads"),
+        )
+        .unwrap();
+        let mut broken = false;
+        let mut invalidated = false;
+        let done1 = run_single_with_cache_classified(
+            &paths,
+            &supervisor,
+            &mut disk1,
+            &app_data,
+            &id1,
+            &request,
+            Some(cached_json),
+            &AtomicBool::new(false),
+            Arc::new(|_| {}),
+            &mut |_| Ok(()),
+            &mut invalidated,
+            &mut broken,
+        )
+        .unwrap();
+        assert!(!broken);
+        assert!(!invalidated);
+        assert_eq!(done1.selected_height, Some(720));
+        let lines1: Vec<String> = fs::read_to_string(&trace)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(lines1.len(), 1);
+        assert!(lines1[0].starts_with("CACHED|"));
+
+        // Cached 403 must invalidate and fall back cleanly to live extraction without tripping broken.
+        fs::write(&trace, "").unwrap();
+        std::env::set_var("ZOWNLOAD_CACHE_TEST_FAIL_403", "1");
+        let id2 = uuid::Uuid::new_v4().to_string();
+        let mut disk2 = DownloadPaths::new(
+            &id2,
+            &app_data,
+            Some(&root.join("out")),
+            &root.join("Downloads"),
+        )
+        .unwrap();
+        let mut broken2 = false;
+        let mut invalidated2 = false;
+        let done2 = run_single_with_cache_classified(
+            &paths,
+            &supervisor,
+            &mut disk2,
+            &app_data,
+            &id2,
+            &request,
+            Some(cached_json),
+            &AtomicBool::new(false),
+            Arc::new(|_| {}),
+            &mut |_| Ok(()),
+            &mut invalidated2,
+            &mut broken2,
+        )
+        .unwrap();
+        std::env::remove_var("ZOWNLOAD_CACHE_TEST_FAIL_403");
+        std::env::remove_var("ZOWNLOAD_CACHE_TEST_TRACE");
+        assert!(!broken2);
+        assert!(invalidated2);
+        assert_eq!(done2.selected_height, Some(720));
+        let lines2: Vec<String> = fs::read_to_string(&trace)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(lines2.len(), 2);
+        assert!(lines2[0].starts_with("CACHED|"));
+        assert!(lines2[1].starts_with("LIVE|"));
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn source_file_and_cover_file_handle_webp_and_other_thumbnails() {
+        let root = std::env::temp_dir().join(format!("zownload-cover-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let webm = root.join("source.webm");
+        let webp = root.join("source.webp");
+        let info = root.join("source.info.json");
+        let gif = root.join("source.gif");
+        fs::write(&webm, b"audio").unwrap();
+        fs::write(&info, b"{}").unwrap();
+        fs::write(&gif, b"GIF89a").unwrap();
+
+        assert_eq!(source_file(&root).unwrap(), webm);
+        assert_eq!(cover_file(&root), None);
+
+        fs::write(&webp, b"RIFFwebp").unwrap();
+        assert_eq!(source_file(&root).unwrap(), webm);
+        assert_eq!(cover_file(&root).as_deref(), Some(webp.as_path()));
+
+        let source = Source {
+            id: "item".into(),
+            title: "title".into(),
+            artist: "artist".into(),
+            extension: "webm".into(),
+            bitrate: None,
+            heights: vec![],
+            selected_height: None,
+        };
+        let with_cover = mp3_args(
+            &source,
+            &webm,
+            Some(&webp),
+            &root.join("ready.mp3"),
+            320,
+            "",
+        );
+        assert!(with_cover
+            .windows(2)
+            .any(|pair| pair == [OsStr::new("-i"), webp.as_os_str()]));
+        assert!(with_cover
+            .windows(2)
+            .any(|pair| pair == [OsStr::new("-c:v"), OsStr::new("mjpeg")]));
+
+        let without_cover = mp3_args(&source, &webm, None, &root.join("ready.mp3"), 320, "");
+        assert!(!without_cover
+            .windows(2)
+            .any(|pair| pair == [OsStr::new("-c:v"), OsStr::new("mjpeg")]));
+
+        let jpg = root.join("source.jpg");
+        fs::write(&jpg, b"jpeg").unwrap();
+        assert_eq!(cover_file(&root).as_deref(), Some(jpg.as_path()));
+
         fs::remove_dir_all(root).unwrap();
     }
 }

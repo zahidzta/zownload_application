@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+﻿# SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 zahidzta
 
 param(
@@ -114,11 +114,9 @@ function Invoke-AndroidFfmpegSmoke {
         if ($LASTEXITCODE -ne 0) { throw 'Could not create the FFmpeg device test directory.' }
         & $adbPath -s $serial push (Join-Path $outputDir 'ffmpeg') "$deviceDir/ffmpeg"
         if ($LASTEXITCODE -ne 0) { throw 'Could not push ffmpeg to the Android test device.' }
-        & $adbPath -s $serial push (Join-Path $outputDir 'ffprobe') "$deviceDir/ffprobe"
-        if ($LASTEXITCODE -ne 0) { throw 'Could not push ffprobe to the Android test device.' }
         & $adbPath -s $serial push (Join-Path $RootPath 'scripts/gate-5a/ffmpeg-device-smoke.sh') "$deviceDir/ffmpeg-device-smoke.sh"
         if ($LASTEXITCODE -ne 0) { throw 'Could not push the FFmpeg smoke script to the Android test device.' }
-        & $adbPath -s $serial shell chmod 755 "$deviceDir/ffmpeg" "$deviceDir/ffprobe" "$deviceDir/ffmpeg-device-smoke.sh"
+        & $adbPath -s $serial shell chmod 755 "$deviceDir/ffmpeg" "$deviceDir/ffmpeg-device-smoke.sh"
         if ($LASTEXITCODE -ne 0) { throw 'Could not make the Android FFmpeg test files executable.' }
         & $adbPath -s $serial shell sh "$deviceDir/ffmpeg-device-smoke.sh"
         if ($LASTEXITCODE -ne 0) { throw 'Android FFmpeg MP3/MP4 runtime probes failed.' }
@@ -859,13 +857,11 @@ try {
         $buildDir = Join-Path $root 'work/android/gate-5a/5a-04-ffmpeg'
         $manifestPath = Join-Path $buildDir 'android-ffmpeg-manifest.json'
         Assert-True (Test-Path -LiteralPath $manifestPath -PathType Leaf) 'The Android FFmpeg manifest was not produced.'
-        foreach ($name in @('ffmpeg', 'ffprobe')) {
-            $binary = Join-Path $buildDir $name
-            Assert-True (Test-Path -LiteralPath $binary -PathType Leaf) "The Android $name executable is missing."
-            $actualHash = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant()
-            $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-            Assert-Equal $manifest.artifacts.$name.sha256 $actualHash "$name artifact SHA-256"
-        }
+        $binary = Join-Path $buildDir 'ffmpeg'
+        Assert-True (Test-Path -LiteralPath $binary -PathType Leaf) 'The Android ffmpeg executable is missing.'
+        $actualHash = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant()
+        $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+        Assert-Equal $manifest.artifacts.ffmpeg.sha256 $actualHash 'ffmpeg artifact SHA-256'
         $relinkPaths = @{
             'libmp3lame.a' = 'relink-materials/lib/libmp3lame.a'
             'libz.a' = 'relink-materials/lib/libz.a'
@@ -892,7 +888,6 @@ try {
         Assert-Equal $manifest.runtimeSmoke.status 'passed' 'Android FFmpeg runtime probe status'
         Write-Output "PASS: Android FFmpeg $($manifest.version) runtime probes passed on $($manifest.runtimeSmoke.deviceModel) ($($manifest.runtimeSmoke.deviceAbi), API $($manifest.runtimeSmoke.apiLevel))."
         Write-Output "FFmpeg SHA-256: $($manifest.artifacts.ffmpeg.sha256)"
-        Write-Output "ffprobe SHA-256: $($manifest.artifacts.ffprobe.sha256)"
     }
     exit 0
 }

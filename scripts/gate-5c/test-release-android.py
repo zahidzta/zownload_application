@@ -96,26 +96,34 @@ class ReleaseAndroidTests(unittest.TestCase):
     def test_release_allowlist_preserves_desktop_assets_and_latest_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            version = "0.0.4"
-            assets = [{"name": n} for n in sorted(ra.desktop_asset_names(version) | {ra.android_asset_name(version)})]
+            version = "0.0.5"
+            self.assertEqual(len(ra.desktop_asset_names(version)), 9)
+            self.assertEqual(len(ra.v1_asset_names(version)), 10)
+            assets = [{"name": n} for n in sorted(ra.v1_asset_names(version))]
             release_path = root / "release.json"
             release_path.write_text(json.dumps({"tag_name": f"app-v{version}", "assets": assets}), encoding="utf-8")
             latest_before = root / "latest-before.json"
             latest_after = root / "latest-after.json"
-            latest_before.write_bytes(b'{"version":"0.0.4","platforms":{"linux-x86_64":{}}}\n')
+            latest_before.write_bytes(b'{"version":"0.0.5","platforms":{"linux-x86_64":{}}}\n')
             latest_after.write_bytes(latest_before.read_bytes())
 
             ra.verify_release_allowlist(release_path, version, latest_before, latest_after)
 
-            latest_after.write_bytes(b'{"version":"0.0.4","platforms":{"android-aarch64":{}}}\n')
+            latest_after.write_bytes(b'{"version":"0.0.5","platforms":{"android-aarch64":{}}}\n')
             with self.assertRaises(ValueError):
                 ra.verify_release_allowlist(release_path, version, latest_before, latest_after)
             latest_after.write_bytes(latest_before.read_bytes())
 
-            assets.append({"name": f"Zownload_{version}_armeabi-v7a.apk"})
-            release_path.write_text(json.dumps({"tag_name": f"app-v{version}", "assets": assets}), encoding="utf-8")
-            with self.assertRaises(ValueError):
-                ra.verify_release_allowlist(release_path, version, latest_before, latest_after)
+            for disallowed in (
+                f"Zownload_{version}_armeabi-v7a.apk",
+                f"Zownload_{version}_aarch64.dmg",
+                f"Zownload_{version}_x86_64.app.tar.gz",
+                "SHA256SUMS.txt",
+            ):
+                bad_assets = assets + [{"name": disallowed}]
+                release_path.write_text(json.dumps({"tag_name": f"app-v{version}", "assets": bad_assets}), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    ra.verify_release_allowlist(release_path, version, latest_before, latest_after)
 
     def test_synthetic_apk_rejects_extra_abi_and_payload_hash_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

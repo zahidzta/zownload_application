@@ -124,9 +124,35 @@ $ffmpegOptions = @(
     '--target-os=mingw32', '--arch=x86_64', '--cc=gcc.exe', '--cxx=g++.exe',
     '--ar=ar.exe', '--ranlib=ranlib.exe', '--nm=nm.exe', '--strip=strip.exe',
     '--pkg-config=false', '--disable-autodetect', '--disable-x86asm',
-    '--disable-ffplay', '--disable-doc', '--disable-debug',
-    '--enable-static', '--disable-shared', '--enable-libmp3lame', '--enable-zlib'
+    '--disable-network', '--disable-doc', '--disable-debug',
+    '--disable-programs', '--disable-everything', '--enable-ffmpeg', '--enable-small',
+    '--enable-static', '--disable-shared',
+    '--enable-avdevice', '--enable-avfilter', '--enable-swresample', '--enable-swscale',
+    '--enable-libmp3lame', '--enable-zlib',
+    '--enable-protocol=file', '--enable-protocol=pipe', '--enable-protocol=concat',
+    '--enable-indev=lavfi'
 )
+foreach ($demuxer in @('aac', 'avi', 'concat', 'ffmetadata', 'flac', 'flv', 'image2', 'image2pipe', 'jpeg_pipe', 'matroska', 'mov', 'mp3', 'mpegts', 'm4v', 'ogg', 'png_pipe', 'wav', 'webp_pipe')) {
+    $ffmpegOptions += "--enable-demuxer=$demuxer"
+}
+foreach ($muxer in @('ffmetadata', 'image2', 'matroska', 'mov', 'mp3', 'mp4', 'null', 'webm')) {
+    $ffmpegOptions += "--enable-muxer=$muxer"
+}
+foreach ($decoder in @('aac', 'alac', 'av1', 'flac', 'h264', 'hevc', 'mjpeg', 'mp3', 'mpeg4', 'opus', 'pcm_f32le', 'pcm_s16le', 'pcm_s24le', 'pcm_s32le', 'pcm_u8', 'png', 'vorbis', 'vp8', 'vp9', 'webp', 'wrapped_avframe')) {
+    $ffmpegOptions += "--enable-decoder=$decoder"
+}
+foreach ($encoder in @('aac', 'libmp3lame', 'mjpeg', 'mpeg4', 'png')) {
+    $ffmpegOptions += "--enable-encoder=$encoder"
+}
+foreach ($parser in @('aac', 'av1', 'flac', 'h264', 'hevc', 'mjpeg', 'mpegaudio', 'mpeg4video', 'opus', 'png', 'vorbis', 'vp8', 'vp9', 'webp')) {
+    $ffmpegOptions += "--enable-parser=$parser"
+}
+foreach ($bsf in @('aac_adtstoasc', 'extract_extradata', 'h264_mp4toannexb', 'hevc_mp4toannexb', 'vp9_superframe')) {
+    $ffmpegOptions += "--enable-bsf=$bsf"
+}
+foreach ($filter in @('aformat', 'anull', 'anullsrc', 'aresample', 'color', 'format', 'null', 'scale', 'sine', 'testsrc2', 'volume')) {
+    $ffmpegOptions += "--enable-filter=$filter"
+}
 Assert-Recipe (-not ($ffmpegOptions -match '^--enable-(?:gpl|nonfree|version3)$')) 'forbidden license option'
 $configure = 'PATH="$2"; export PATH; cd "$1" && ./configure ' + ($ffmpegOptions -join ' ') + ' --extra-cflags="-I$3/include" --extra-ldflags="-L$3/lib"'
 Run-Logged 'ffmpeg-configure' $configure @($ffmpegDir, $binPath, $depsPath)
@@ -142,7 +168,7 @@ Assert-Recipe ($configLog -match '(?m)^License: LGPL version 2\.1 or later\r?$')
 foreach ($feature in @(
     'LIBMP3LAME', 'LIBMP3LAME_ENCODER', 'ZLIB', 'AAC_ENCODER',
     'PNG_DECODER', 'MJPEG_ENCODER', 'SCALE_FILTER', 'SWSCALE',
-    'MP3_MUXER', 'MOV_MUXER', 'MP4_MUXER', 'FFMPEG', 'FFPROBE'
+    'MP3_MUXER', 'MOV_MUXER', 'MP4_MUXER', 'FFMPEG'
 )) {
     Assert-Recipe ($configMak -match "(?m)^CONFIG_${feature}=yes\r?$") "required FFmpeg feature is disabled: $feature"
 }
@@ -178,27 +204,23 @@ if ($CheckConfiguration) { return }
 
 # Use the generated Makefile and the same pinned tools used by configure.
 # Keep complete compiler output in the ignored recipe directory.
-Run-Logged 'ffmpeg-build' 'PATH="$2"; export PATH; cd "$1" && make.exe -j2 V=1 ffmpeg.exe ffprobe.exe' @($ffmpegDir, $binPath)
+Run-Logged 'ffmpeg-build' 'PATH="$2"; export PATH; cd "$1" && make.exe -j2 V=1 ffmpeg.exe' @($ffmpegDir, $binPath)
 $ffmpegExe = Join-Path $recipeRoot 'ffmpeg-8.1.3\ffmpeg.exe'
-$ffprobeExe = Join-Path $recipeRoot 'ffmpeg-8.1.3\ffprobe.exe'
-foreach ($exe in @($ffmpegExe, $ffprobeExe)) {
-    Assert-Recipe (Test-Path -LiteralPath $exe -PathType Leaf) "built executable is missing: $exe"
-}
+Assert-Recipe (Test-Path -LiteralPath $ffmpegExe -PathType Leaf) "built executable is missing: $ffmpegExe"
+& (Join-Path $toolBin 'strip.exe') --strip-unneeded $ffmpegExe
+Assert-Recipe ($LASTEXITCODE -eq 0) 'strip.exe failed on ffmpeg.exe'
 
 $ffmpegVersion = @(& $ffmpegExe -version)
 Assert-Recipe ($LASTEXITCODE -eq 0 -and $ffmpegVersion[0] -match '^ffmpeg version 8\.1\.3(?:\s|$)') 'built ffmpeg version is wrong'
-$ffprobeVersion = @(& $ffprobeExe -version)
-Assert-Recipe ($LASTEXITCODE -eq 0 -and $ffprobeVersion[0] -match '^ffprobe version 8\.1\.3(?:\s|$)') 'built ffprobe version is wrong'
 
-foreach ($exe in @($ffmpegExe, $ffprobeExe)) {
-    $license = @(& $exe -L) -join "`n"
-    Assert-Recipe ($LASTEXITCODE -eq 0 -and $license -match 'GNU Lesser General Public\s+License' -and
-                   $license -match 'version 2\.1') "built binary did not report LGPL-2.1-or-later: $exe"
-    $buildconf = @(& $exe -buildconf) -join "`n"
-    Assert-Recipe ($LASTEXITCODE -eq 0 -and $buildconf -match '--enable-libmp3lame' -and
-                   $buildconf -match '--enable-zlib' -and
-                   $buildconf -notmatch '--enable-(?:gpl|nonfree|version3)(?:\s|$)') "built binary has unexpected configuration: $exe"
-}
+$license = @(& $ffmpegExe -L) -join "`n"
+Assert-Recipe ($LASTEXITCODE -eq 0 -and $license -match 'GNU Lesser General Public\s+License' -and
+               $license -match 'version 2\.1') "built binary did not report LGPL-2.1-or-later: $ffmpegExe"
+$buildconf = @(& $ffmpegExe -buildconf) -join "`n"
+Assert-Recipe ($LASTEXITCODE -eq 0 -and $buildconf -match '--enable-libmp3lame' -and
+               $buildconf -match '--enable-zlib' -and
+               $buildconf -match '--disable-everything' -and
+               $buildconf -notmatch '--enable-(?:gpl|nonfree|version3)(?:\s|$)') "built binary has unexpected configuration: $ffmpegExe"
 
 $encoders = @(& $ffmpegExe -hide_banner -encoders) -join "`n"
 $decoders = @(& $ffmpegExe -hide_banner -decoders) -join "`n"
@@ -213,28 +235,33 @@ foreach ($muxer in @('mp3', 'mov', 'mp4')) {
 }
 Assert-Recipe ($filters -match '(?m)^\s*\.\.\S*\s+scale\s') 'scale filter is missing'
 
-# A short encode proves that the configured codecs also work at runtime.
+# Short encodes prove the pruned codec, muxer, cover-art, and scale allowlist works at runtime.
 Run-Logged 'smoke-mp3' 'PATH="$2"; export PATH; cd "$1" && ./ffmpeg.exe -nostdin -hide_banner -loglevel error -f lavfi -i sine=frequency=440:duration=1 -c:a libmp3lame -b:a 128k -y smoke.mp3' @($ffmpegDir, $binPath)
-Run-Logged 'smoke-mp4' 'PATH="$2"; export PATH; cd "$1" && ./ffmpeg.exe -nostdin -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x90:rate=1:duration=1 -f lavfi -i sine=frequency=440:duration=1 -c:v mpeg4 -c:a aac -shortest -y smoke.mp4' @($ffmpegDir, $binPath)
-$mp3Streams = @(& $ffprobeExe -v error -show_entries stream=codec_name -of csv=p=0 (Join-Path $recipeRoot 'ffmpeg-8.1.3\smoke.mp3'))
-Assert-Recipe ($LASTEXITCODE -eq 0 -and $mp3Streams -contains 'mp3') 'MP3 smoke output did not probe as MP3'
-$mp4Streams = @(& $ffprobeExe -v error -show_entries stream=codec_name -of csv=p=0 (Join-Path $recipeRoot 'ffmpeg-8.1.3\smoke.mp4'))
-Assert-Recipe ($LASTEXITCODE -eq 0 -and $mp4Streams -contains 'aac' -and $mp4Streams -contains 'mpeg4') 'MP4 smoke output lacks MPEG-4 video or AAC audio'
+Run-Logged 'smoke-cover' 'PATH="$2"; export PATH; cd "$1" && ./ffmpeg.exe -nostdin -hide_banner -loglevel error -f lavfi -i color=c=blue:s=32x32:d=0.04 -frames:v 1 -y cover.png && ./ffmpeg.exe -nostdin -hide_banner -loglevel error -i smoke.mp3 -i cover.png -map 0:a:0 -map 1:v:0 -c:a copy -c:v mjpeg -id3v2_version 3 -disposition:v:0 attached_pic -y smoke-cover.mp3' @($ffmpegDir, $binPath)
+Run-Logged 'smoke-mp4' 'PATH="$2"; export PATH; cd "$1" && ./ffmpeg.exe -nostdin -hide_banner -loglevel error -f lavfi -i testsrc2=size=160x90:rate=1:duration=1 -f lavfi -i sine=frequency=440:duration=1 -vf scale=-2:72 -c:v mpeg4 -c:a aac -shortest -y smoke.mp4' @($ffmpegDir, $binPath)
+function Inspect-Media([string]$mediaPath) {
+    $oldPref = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        return (@(& $ffmpegExe -nostdin -hide_banner -i $mediaPath 2>&1) -join "`n")
+    } finally { $ErrorActionPreference = $oldPref }
+}
+$mp3Inspect = Inspect-Media (Join-Path $recipeRoot 'ffmpeg-8.1.3\smoke-cover.mp3')
+Assert-Recipe ($mp3Inspect -match 'Audio:\s*mp3\b' -and $mp3Inspect -match 'Video:\s*mjpeg\b') 'MP3/cover smoke output failed inspection'
+$mp4Inspect = Inspect-Media (Join-Path $recipeRoot 'ffmpeg-8.1.3\smoke.mp4')
+Assert-Recipe ($mp4Inspect -match 'Video:\s*mpeg4\b' -and $mp4Inspect -match 'Audio:\s*aac\b') 'MP4 smoke output lacks MPEG-4 video or AAC audio'
 
 # PE imports reveal runtime DLL dependencies. The static LAME/zlib libraries
 # must not turn into untracked DLL requirements.
 $objdump = Join-Path $toolBin 'objdump.exe'
 Assert-Recipe (Test-Path -LiteralPath $objdump -PathType Leaf) 'objdump.exe is missing'
-foreach ($exe in @($ffmpegExe, $ffprobeExe)) {
-    $imports = @(& $objdump -p $exe | Select-String -Pattern '^\s*DLL Name:\s*(\S+)' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique)
-    Assert-Recipe ($LASTEXITCODE -eq 0 -and $imports.Count -gt 0) "cannot inspect PE imports: $exe"
-    Assert-Recipe (-not ($imports -match '(?i)^(?:libmp3lame|zlib|libz).*\.dll$')) "unexpected LAME/zlib DLL import: $exe"
-    Write-Output "$(Split-Path -Leaf $exe) SHA-256 $((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()); bytes $((Get-Item -LiteralPath $exe).Length)"
-    Write-Output "$(Split-Path -Leaf $exe) PE imports: $(($imports) -join ', ')"
-}
+$imports = @(& $objdump -p $ffmpegExe | Select-String -Pattern '^\s*DLL Name:\s*(\S+)' | ForEach-Object { $_.Matches[0].Groups[1].Value } | Sort-Object -Unique)
+Assert-Recipe ($LASTEXITCODE -eq 0 -and $imports.Count -gt 0) "cannot inspect PE imports: $ffmpegExe"
+Assert-Recipe (-not ($imports -match '(?i)^(?:libmp3lame|zlib|libz).*\.dll$')) "unexpected LAME/zlib DLL import: $ffmpegExe"
+Write-Output "ffmpeg.exe SHA-256 $((Get-FileHash -LiteralPath $ffmpegExe -Algorithm SHA256).Hash.ToLowerInvariant()); bytes $((Get-Item -LiteralPath $ffmpegExe).Length)"
+Write-Output "ffmpeg.exe PE imports: $(($imports) -join ', ')"
 Write-Output $ffmpegVersion[0]
-Write-Output $ffprobeVersion[0]
 Write-Output 'Binary license: LGPL version 2.1 or later; GPL/nonfree/version3 options absent'
-Write-Output 'Capabilities: libmp3lame MP3, native AAC, MJPEG encode; PNG decode; MP3/MOV/MP4 mux; scale filter'
-Write-Output "Smoke probes: MP3=$($mp3Streams -join ','); MP4=$($mp4Streams -join ',')"
+Write-Output 'Capabilities: minimal LGPL allowlist (--disable-everything --enable-small); libmp3lame MP3, native AAC, MJPEG/PNG cover, MP3/MOV/MP4 mux, scale filter'
+Write-Output 'Smoke probes: MP3+cover=mp3,mjpeg; MP4=mpeg4,aac'
 Write-Output "Build log: $(Join-Path $recipeRoot 'ffmpeg-build.log')"

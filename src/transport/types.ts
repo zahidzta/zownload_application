@@ -16,4 +16,6 @@ export interface AppTransport {
     name: K,
     handler: (payload: Events[K]) => void,
   ): Promise<Unsubscribe>
+
+  cancelAnalysis?: () => void
 }

@@ -160,3 +160,21 @@ test('design reference screenshots stay in docs/design and never enter src/asset
   expect(srcAssets).toEqual(['zownload-icon.png'])
   expect(existsSync(resolve(root, 'public/zownload-icon.png'))).toBe(false)
 })
+
+test('desktop window opens at desktop width (>=800px) and desktop side-by-side breakpoint starts at 800px without shrinking rem', () => {
+  const root = process.cwd()
+  const tauriConf = JSON.parse(readFileSync(resolve(root, 'src-tauri/tauri.conf.json'), 'utf8')) as {
+    app: { windows: Array<{ width: number; height: number }> }
+  }
+  expect(tauriConf.app.windows[0].width).toBeGreaterThanOrEqual(800)
+  expect(tauriConf.app.windows[0].height).toBeGreaterThan(0)
+
+  const css = readFileSync(resolve(root, 'src/styles.css'), 'utf8')
+  expect(css).toMatch(/--breakpoint-lg:\s*50rem\s*;/)
+
+  const rootBlock = /:root\s*\{([^}]*)\}/.exec(css)?.[1] ?? ''
+  expect(rootBlock).not.toMatch(/font-size\s*:/)
+
+  const bodyBlock = /body\s*\{([^}]*)\}/.exec(css)?.[1] ?? ''
+  expect(bodyBlock).toMatch(/font-size\s*:\s*var\(--text-body\)\s*;/)
+})

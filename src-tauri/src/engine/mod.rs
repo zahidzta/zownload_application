@@ -5,12 +5,14 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::{Read, Write},
-    path::{Path, PathBuf},
+    io::{self, Read, Write},
+    path::{Component, Path, PathBuf},
     sync::atomic::AtomicBool,
     time::Duration,
 };
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use zip::ZipArchive;
 
 pub mod analysis;
 pub mod process;
@@ -21,19 +23,17 @@ pub mod zip_output;
 
 const YT_DLP_VERSION: &str = "2026.08.19";
 #[cfg(target_os = "windows")]
-const YT_DLP_HASH: &str = "66674953fe251b89f4d08c5f0e35e0728679bd67ab3d7d05c0562af101dd3e7a";
+const YT_DLP_HASH: &str = "30b4c14aafab6082becff7881e41b76df46dc43ea7633479410a91e29da492bf";
 #[cfg(target_os = "windows")]
 const FFMPEG_HASH: &str = env!("ZOWNLOAD_BASELINE_FFMPEG_SHA256");
 #[cfg(target_os = "windows")]
 const QUICKJS_HASH: &str = env!("ZOWNLOAD_BASELINE_QUICKJS_SHA256");
 #[cfg(target_os = "linux")]
-const YT_DLP_HASH: &str = "58162f9bfdc27458ea47bfcb311cf47028f17d8154a8bf7d689861d46399230a";
+const YT_DLP_HASH: &str = "32e72032766bef9199d99d15beb69fd52e46df8f8b06f0d8745db59e04d339e9";
 #[cfg(target_os = "linux")]
-const FFMPEG_HASH: &str = "9cf7a8b7c78c09d74491cc8d601f88acae33ac50c3f6bbbf86b2b9b5b2fdac38";
+const FFMPEG_HASH: &str = env!("ZOWNLOAD_BASELINE_FFMPEG_SHA256");
 #[cfg(target_os = "linux")]
-const FFPROBE_HASH: &str = "3cf692569a96f03a4ff848af639a6142ab32706d336386d4fc0f7646e738bd9d";
-#[cfg(target_os = "linux")]
-const QUICKJS_HASH: &str = "50263177cb921024aabc0807a31d71be7fa3c22f0c5824c3c6a2d1cf920f300c";
+const QUICKJS_HASH: &str = env!("ZOWNLOAD_BASELINE_QUICKJS_SHA256");
 #[cfg(target_os = "macos")]
 const YT_DLP_HASH: &str = "0f192b7ec147ab6288885d6351d9ab67367640029b4377576ef46dd79cf7b202";
 #[cfg(target_os = "macos")]
@@ -43,41 +43,53 @@ const FFPROBE_HASH: &str = env!("ZOWNLOAD_BASELINE_FFPROBE_SHA256");
 #[cfg(target_os = "macos")]
 const QUICKJS_HASH: &str = env!("ZOWNLOAD_BASELINE_QUICKJS_SHA256");
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+const MAX_ARCHIVE_ENTRIES: usize = 4096;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+const MAX_ARCHIVE_UNCOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
 
 #[cfg(target_os = "windows")]
-pub(crate) const YT_DLP_ASSET: &str = "yt-dlp.exe";
+pub(crate) const YT_DLP_ASSET: &str = "yt-dlp_win.zip";
 #[cfg(target_os = "linux")]
-pub(crate) const YT_DLP_ASSET: &str = "yt-dlp_linux";
+pub(crate) const YT_DLP_ASSET: &str = "yt-dlp_linux.zip";
 #[cfg(target_os = "macos")]
 pub(crate) const YT_DLP_ASSET: &str = "yt-dlp_macos";
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) const YT_DLP_DIRNAME: &str = "yt-dlp";
+#[cfg(target_os = "windows")]
+pub(crate) const YT_DLP_ARCHIVE_FILENAME: &str = "yt-dlp_win.zip";
+#[cfg(target_os = "linux")]
+pub(crate) const YT_DLP_ARCHIVE_FILENAME: &str = "yt-dlp_linux.zip";
 #[cfg(target_os = "windows")]
 pub(crate) const YT_DLP_FILENAME: &str = "yt-dlp.exe";
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "linux")]
+pub(crate) const YT_DLP_FILENAME: &str = "yt-dlp_linux";
+#[cfg(target_os = "macos")]
 pub(crate) const YT_DLP_FILENAME: &str = "yt-dlp";
 #[cfg(target_os = "windows")]
 const FFMPEG_FILENAME: &str = "ffmpeg.exe";
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const FFMPEG_FILENAME: &str = "ffmpeg";
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 const FFPROBE_FILENAME: &str = "ffprobe";
 #[cfg(target_os = "windows")]
 const QUICKJS_FILENAME: &str = "qjs.exe";
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const QUICKJS_FILENAME: &str = "qjs";
-#[cfg(target_os = "windows")]
-pub(crate) const CANDIDATE_FILENAME: &str = "candidate.exe";
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) const CANDIDATE_FILENAME: &str = "candidate.zip";
+#[cfg(target_os = "macos")]
 pub(crate) const CANDIDATE_FILENAME: &str = "candidate";
-#[cfg(target_os = "windows")]
-pub(crate) const CANDIDATE_DOWNLOAD_FILENAME: &str = "candidate-download.exe";
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) const CANDIDATE_DOWNLOAD_FILENAME: &str = "candidate-download.zip";
+#[cfg(target_os = "macos")]
 pub(crate) const CANDIDATE_DOWNLOAD_FILENAME: &str = "candidate-download";
 
 struct Hashes<'a> {
     yt_dlp: &'a str,
     ffmpeg: &'a str,
     quickjs: &'a str,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(target_os = "macos")]
     ffprobe: &'a str,
 }
 
@@ -85,7 +97,7 @@ const BASELINE_HASHES: Hashes<'static> = Hashes {
     yt_dlp: YT_DLP_HASH,
     ffmpeg: FFMPEG_HASH,
     quickjs: QUICKJS_HASH,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(target_os = "macos")]
     ffprobe: FFPROBE_HASH,
 };
 
@@ -96,35 +108,97 @@ pub enum EngineStatus {
 }
 
 #[derive(Clone, Debug)]
+pub(crate) struct ResourcePaths {
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    pub(crate) yt_dlp_archive: PathBuf,
+    #[cfg(target_os = "macos")]
+    pub(crate) yt_dlp: PathBuf,
+    pub(crate) ffmpeg: PathBuf,
+    pub(crate) quickjs: PathBuf,
+    #[cfg(target_os = "macos")]
+    pub(crate) ffprobe: PathBuf,
+}
+
+impl ResourcePaths {
+    pub(crate) fn in_dir(dir: &Path) -> Self {
+        Self {
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            yt_dlp_archive: dir.join(YT_DLP_ARCHIVE_FILENAME),
+            #[cfg(target_os = "macos")]
+            yt_dlp: dir.join(YT_DLP_FILENAME),
+            ffmpeg: dir.join(FFMPEG_FILENAME),
+            quickjs: dir.join(QUICKJS_FILENAME),
+            #[cfg(target_os = "macos")]
+            ffprobe: dir.join(FFPROBE_FILENAME),
+        }
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    fn entries<'a>(&'a self, hashes: &'a Hashes<'_>) -> [(&'a Path, &'a str); 3] {
+        [
+            (&self.yt_dlp_archive, hashes.yt_dlp),
+            (&self.ffmpeg, hashes.ffmpeg),
+            (&self.quickjs, hashes.quickjs),
+        ]
+    }
+
+    #[cfg(target_os = "macos")]
+    fn entries<'a>(&'a self, hashes: &'a Hashes<'_>) -> [(&'a Path, &'a str); 4] {
+        [
+            (&self.yt_dlp, hashes.yt_dlp),
+            (&self.ffmpeg, hashes.ffmpeg),
+            (&self.quickjs, hashes.quickjs),
+            (&self.ffprobe, hashes.ffprobe),
+        ]
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct EnginePaths {
     pub yt_dlp: PathBuf,
     pub ffmpeg: PathBuf,
     pub quickjs: PathBuf,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(target_os = "macos")]
     pub ffprobe: PathBuf,
 }
 
 impl EnginePaths {
     fn in_dir(dir: &Path) -> Self {
         Self {
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            yt_dlp: dir.join(YT_DLP_DIRNAME).join(YT_DLP_FILENAME),
+            #[cfg(target_os = "macos")]
             yt_dlp: dir.join(YT_DLP_FILENAME),
             ffmpeg: dir.join(FFMPEG_FILENAME),
             quickjs: dir.join(QUICKJS_FILENAME),
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(target_os = "macos")]
             ffprobe: dir.join(FFPROBE_FILENAME),
         }
     }
 
-    #[cfg(target_os = "windows")]
-    fn entries<'a>(&'a self, hashes: &'a Hashes<'_>) -> [(&'a Path, &'a str); 3] {
-        [
-            (&self.yt_dlp, hashes.yt_dlp),
-            (&self.ffmpeg, hashes.ffmpeg),
-            (&self.quickjs, hashes.quickjs),
-        ]
+    /// App data root directory, derived from `ffmpeg` (two levels down at `<app_data>/engine/ffmpeg`).
+    pub fn app_data_dir(&self) -> Option<PathBuf> {
+        self.ffmpeg
+            .parent()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    pub(crate) fn yt_dlp_dir(&self) -> Option<PathBuf> {
+        self.ffmpeg.parent().map(|dir| dir.join(YT_DLP_DIRNAME))
+    }
+
+    /// App-private yt-dlp cache directory, derived from `ffmpeg` (always
+    /// directly under `<app_data>/engine/`) so it stays stable across layouts.
+    pub fn yt_dlp_cache_dir(&self) -> PathBuf {
+        self.ffmpeg
+            .parent()
+            .map(|dir| dir.join("yt-dlp-cache"))
+            .unwrap_or_else(|| PathBuf::from("yt-dlp-cache"))
+    }
+
+    #[cfg(target_os = "macos")]
     fn entries<'a>(&'a self, hashes: &'a Hashes<'_>) -> [(&'a Path, &'a str); 4] {
         [
             (&self.yt_dlp, hashes.yt_dlp),
@@ -179,6 +253,8 @@ pub(crate) struct YtDlpManifest {
     installed_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tree_sha256: Option<String>,
 }
 
 pub(crate) fn hash_file(path: &Path) -> Result<String, String> {
@@ -195,8 +271,355 @@ pub(crate) fn hash_file(path: &Path) -> Result<String, String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+fn is_sha256_hex(value: Option<&str>) -> bool {
+    value.is_some_and(|hash| hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+#[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))]
+fn is_safe_relative_path(path: &Path) -> bool {
+    let mut components = path.components().peekable();
+    if components.peek().is_none() {
+        return false;
+    }
+    components.all(|component| matches!(component, Component::Normal(_)))
+}
+
+#[cfg(unix)]
+fn is_safe_in_tree_symlink(link_rel: &Path, target: &Path) -> bool {
+    if target.as_os_str().is_empty() || target.is_absolute() {
+        return false;
+    }
+    let mut depth = link_rel.parent().map_or(0usize, |parent| {
+        parent
+            .components()
+            .filter(|component| matches!(component, Component::Normal(_)))
+            .count()
+    });
+    for component in target.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(_) => depth += 1,
+            Component::ParentDir => {
+                if depth == 0 {
+                    return false;
+                }
+                depth -= 1;
+            }
+            Component::Prefix(_) | Component::RootDir => return false,
+        }
+    }
+    true
+}
+
+fn collect_tree_entries(
+    base: &Path,
+    dir: &Path,
+    entries: &mut Vec<(String, PathBuf)>,
+) -> Result<(), String> {
+    let read_dir = fs::read_dir(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+    for entry in read_dir {
+        let entry = entry.map_err(|error| format!("{}: {error}", dir.display()))?;
+        let path = entry.path();
+        let meta =
+            fs::symlink_metadata(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let rel = path
+            .strip_prefix(base)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let rel_norm = rel
+            .components()
+            .filter_map(|component| match component {
+                Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("/");
+        if rel_norm.is_empty() {
+            return Err(format!("invalid empty tree entry under {}", path.display()));
+        }
+        let kind = meta.file_type();
+        entries.push((rel_norm, path.clone()));
+        if kind.is_dir() && !kind.is_symlink() {
+            collect_tree_entries(base, &path, entries)?;
+        }
+    }
+    Ok(())
+}
+
+/// Deterministic SHA-256 hash over every directory, file, and safe symlink under `dir`.
+pub fn hash_tree(dir: &Path) -> Result<String, String> {
+    let root_meta =
+        fs::symlink_metadata(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+    if !root_meta.is_dir() || root_meta.file_type().is_symlink() {
+        return Err(format!("expected a directory at {}", dir.display()));
+    }
+    let mut entries = Vec::new();
+    collect_tree_entries(dir, dir, &mut entries)?;
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
+
+    let mut hash = Sha256::new();
+    let mut chunk = [0u8; 64 * 1024];
+    for (rel_norm, path) in entries {
+        let meta =
+            fs::symlink_metadata(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let kind = meta.file_type();
+        if kind.is_symlink() {
+            #[cfg(unix)]
+            {
+                let target =
+                    fs::read_link(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+                let rel_path = Path::new(&rel_norm);
+                if !is_safe_in_tree_symlink(rel_path, &target) {
+                    return Err(format!("unsafe symlink in yt-dlp tree: {}", path.display()));
+                }
+                let target_str = target
+                    .to_str()
+                    .ok_or_else(|| format!("non-UTF-8 symlink target at {}", path.display()))?;
+                hash.update(b"L\0");
+                hash.update(rel_norm.as_bytes());
+                hash.update(b"\0");
+                hash.update(target_str.as_bytes());
+                hash.update(b"\0");
+            }
+            #[cfg(not(unix))]
+            {
+                return Err(format!(
+                    "symlinks are unsupported in yt-dlp tree: {}",
+                    path.display()
+                ));
+            }
+        } else if kind.is_dir() {
+            hash.update(b"D\0");
+            hash.update(rel_norm.as_bytes());
+            hash.update(b"\0");
+        } else if kind.is_file() {
+            hash.update(b"F\0");
+            hash.update(rel_norm.as_bytes());
+            hash.update(b"\0");
+            hash.update(meta.len().to_le_bytes());
+            let mut file =
+                File::open(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+            loop {
+                let count = file.read(&mut chunk).map_err(|error| error.to_string())?;
+                if count == 0 {
+                    break;
+                }
+                hash.update(&chunk[..count]);
+            }
+        } else {
+            return Err(format!(
+                "unsupported entry type in yt-dlp tree: {}",
+                path.display()
+            ));
+        }
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) fn extract_yt_dlp_archive(
+    archive_path: &Path,
+    dest_dir: &Path,
+) -> Result<PathBuf, String> {
+    fs::create_dir_all(dest_dir)
+        .map_err(|error| format!("create yt-dlp directory {}: {error}", dest_dir.display()))?;
+    let file =
+        File::open(archive_path).map_err(|error| format!("{}: {error}", archive_path.display()))?;
+    let mut archive = ZipArchive::new(file)
+        .map_err(|error| format!("invalid yt-dlp archive {}: {error}", archive_path.display()))?;
+    if archive.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(format!(
+            "yt-dlp archive exceeds entry limit ({} > {MAX_ARCHIVE_ENTRIES})",
+            archive.len()
+        ));
+    }
+
+    let mut total_bytes: u64 = 0;
+    for index in 0..archive.len() {
+        let mut entry = archive
+            .by_index(index)
+            .map_err(|error| format!("yt-dlp archive entry {index}: {error}"))?;
+        let entry_name = entry
+            .name()
+            .map_err(|error| format!("yt-dlp archive entry {index}: {error}"))?
+            .into_owned();
+        let rel = entry
+            .enclosed_name()
+            .ok_or_else(|| format!("unsafe archive entry path: {entry_name}"))?;
+        if !is_safe_relative_path(&rel) {
+            return Err(format!("unsafe archive entry path: {entry_name}"));
+        }
+        let out_path = dest_dir.join(&rel);
+        if entry.is_dir() {
+            fs::create_dir_all(&out_path)
+                .map_err(|error| format!("create directory {}: {error}", out_path.display()))?;
+            continue;
+        }
+        if entry.is_symlink() {
+            #[cfg(unix)]
+            {
+                let mut target_bytes = Vec::new();
+                let read = (&mut entry)
+                    .take(4097)
+                    .read_to_end(&mut target_bytes)
+                    .map_err(|error| format!("read symlink {entry_name}: {error}"))?;
+                if read > 4096 {
+                    return Err(format!("symlink target too long: {entry_name}"));
+                }
+                let target_str = String::from_utf8(target_bytes)
+                    .map_err(|_| format!("non-UTF-8 symlink target: {entry_name}"))?;
+                let target_path = Path::new(&target_str);
+                if !is_safe_in_tree_symlink(&rel, target_path) {
+                    return Err(format!("unsafe archive symlink target: {entry_name}"));
+                }
+                if let Some(parent) = out_path.parent() {
+                    fs::create_dir_all(parent).map_err(|error| {
+                        format!("create directory {}: {error}", parent.display())
+                    })?;
+                }
+                std::os::unix::fs::symlink(target_path, &out_path)
+                    .map_err(|error| format!("create symlink {}: {error}", out_path.display()))?;
+                continue;
+            }
+            #[cfg(not(unix))]
+            {
+                return Err(format!(
+                    "symlinks are unsupported in yt-dlp archive: {entry_name}"
+                ));
+            }
+        }
+        if let Some(parent) = out_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("create directory {}: {error}", parent.display()))?;
+        }
+        let remaining = MAX_ARCHIVE_UNCOMPRESSED_BYTES.saturating_sub(total_bytes);
+        let mut out_file = File::create(&out_path)
+            .map_err(|error| format!("create extracted file {}: {error}", out_path.display()))?;
+        let written = io::copy(&mut (&mut entry).take(remaining + 1), &mut out_file)
+            .map_err(|error| format!("extract {}: {error}", out_path.display()))?;
+        if written > remaining {
+            return Err("yt-dlp archive exceeds maximum uncompressed size".into());
+        }
+        total_bytes += written;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = if entry.unix_mode().is_some_and(|mode| mode & 0o111 != 0) {
+                0o755
+            } else {
+                0o644
+            };
+            drop(out_file);
+            fs::set_permissions(&out_path, fs::Permissions::from_mode(mode))
+                .map_err(|error| format!("set permissions {}: {error}", out_path.display()))?;
+        }
+    }
+
+    let executable = dest_dir.join(YT_DLP_FILENAME);
+    let exe_meta = fs::symlink_metadata(&executable).map_err(|error| {
+        format!(
+            "missing yt-dlp executable {}: {error}",
+            executable.display()
+        )
+    })?;
+    if !exe_meta.is_file() || exe_meta.file_type().is_symlink() {
+        return Err(format!(
+            "extracted yt-dlp entry is not a regular file: {}",
+            executable.display()
+        ));
+    }
+    set_executable(&executable)?;
+    Ok(executable)
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    let src_meta = fs::symlink_metadata(src)
+        .map_err(|error| format!("missing directory {}: {error}", src.display()))?;
+    if !src_meta.is_dir() || src_meta.file_type().is_symlink() {
+        return Err(format!("expected directory at {}", src.display()));
+    }
+    copy_dir_inner(src, src, dst)
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn copy_dir_inner(root_src: &Path, current_src: &Path, current_dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(current_dst)
+        .map_err(|error| format!("create directory {}: {error}", current_dst.display()))?;
+    for entry in fs::read_dir(current_src)
+        .map_err(|error| format!("read directory {}: {error}", current_src.display()))?
+    {
+        let entry =
+            entry.map_err(|error| format!("read directory {}: {error}", current_src.display()))?;
+        let src_path = entry.path();
+        let dst_path = current_dst.join(entry.file_name());
+        let meta = fs::symlink_metadata(&src_path)
+            .map_err(|error| format!("{}: {error}", src_path.display()))?;
+        let kind = meta.file_type();
+        if kind.is_symlink() {
+            #[cfg(unix)]
+            {
+                let rel = src_path
+                    .strip_prefix(root_src)
+                    .map_err(|error| format!("{}: {error}", src_path.display()))?;
+                let target = fs::read_link(&src_path)
+                    .map_err(|error| format!("{}: {error}", src_path.display()))?;
+                if !is_safe_in_tree_symlink(rel, &target) {
+                    return Err(format!(
+                        "unsafe symlink in yt-dlp tree: {}",
+                        src_path.display()
+                    ));
+                }
+                std::os::unix::fs::symlink(target, &dst_path)
+                    .map_err(|error| format!("copy symlink {}: {error}", dst_path.display()))?;
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = (root_src, dst_path);
+                return Err(format!(
+                    "symlinks are unsupported in yt-dlp tree: {}",
+                    src_path.display()
+                ));
+            }
+        } else if kind.is_dir() {
+            copy_dir_inner(root_src, &src_path, &dst_path)?;
+        } else if kind.is_file() {
+            fs::copy(&src_path, &dst_path)
+                .map_err(|error| format!("copy {}: {error}", dst_path.display()))?;
+        } else {
+            return Err(format!(
+                "unsupported entry type in yt-dlp tree: {}",
+                src_path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn verify_resources(paths: &ResourcePaths, hashes: &Hashes<'_>) -> Result<(), String> {
+    for (path, expected) in paths.entries(hashes) {
+        if hash_file(path)? != expected {
+            return Err(format!("baseline checksum mismatch: {}", path.display()));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
 fn verify_files(paths: &EnginePaths, hashes: &Hashes<'_>) -> Result<(), String> {
     for (path, expected) in paths.entries(hashes) {
+        if hash_file(path)? != expected {
+            return Err(format!("baseline checksum mismatch: {}", path.display()));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn verify_tool_files(paths: &EnginePaths, hashes: &Hashes<'_>) -> Result<(), String> {
+    for (path, expected) in [
+        (&paths.ffmpeg, hashes.ffmpeg),
+        (&paths.quickjs, hashes.quickjs),
+    ] {
         if hash_file(path)? != expected {
             return Err(format!("baseline checksum mismatch: {}", path.display()));
         }
@@ -249,7 +672,7 @@ fn health_check(paths: &EnginePaths, version: &str) -> Result<(), String> {
         &["-e", "print('quickjs-ready')"],
         "quickjs-ready",
     )?;
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(target_os = "macos")]
     probe(&paths.ffprobe, &["-version"], "ffprobe version 8.1.3")?;
     Ok(())
 }
@@ -297,11 +720,11 @@ fn active_is_healthy(
         && hash_file(&paths.ffmpeg).is_ok_and(|hash| hash == hashes.ffmpeg)
         && hash_file(&paths.quickjs).is_ok_and(|hash| hash == hashes.quickjs)
         && {
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(target_os = "macos")]
             {
                 hash_file(&paths.ffprobe).is_ok_and(|hash| hash == hashes.ffprobe)
             }
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
             {
                 true
             }
@@ -309,24 +732,44 @@ fn active_is_healthy(
         && check(paths, &manifest.yt_dlp.version).is_ok()
 }
 
-fn yt_is_verified(paths: &EnginePaths, manifest: &EngineManifest, hashes: &Hashes<'_>) -> bool {
+fn yt_is_verified(paths: &EnginePaths, manifest: &EngineManifest, _hashes: &Hashes<'_>) -> bool {
     if !matches!(manifest.yt_dlp.source.as_str(), "bundled" | "updated")
         || !matches!(manifest.yt_dlp.state.as_str(), "good" | "probation")
     {
         return false;
     }
-    let expected = if manifest.yt_dlp.source == "bundled" {
-        if manifest.yt_dlp.version != YT_DLP_VERSION {
+    if manifest.yt_dlp.source == "bundled" && manifest.yt_dlp.version != YT_DLP_VERSION {
+        return false;
+    }
+    if manifest.yt_dlp.source == "updated" && !is_sha256_hex(manifest.yt_dlp.sha256.as_deref()) {
+        return false;
+    }
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        if !paths.yt_dlp.is_file() {
             return false;
         }
-        hashes.yt_dlp
-    } else {
-        match manifest.yt_dlp.sha256.as_deref() {
-            Some(hash) if hash.len() == 64 => hash,
-            _ => return false,
-        }
-    };
-    hash_file(&paths.yt_dlp).is_ok_and(|hash| hash == expected)
+        let Some(expected_tree) = manifest
+            .yt_dlp
+            .tree_sha256
+            .as_deref()
+            .filter(|hash| is_sha256_hex(Some(hash)))
+        else {
+            return false;
+        };
+        paths
+            .yt_dlp_dir()
+            .is_some_and(|dir| hash_tree(&dir).is_ok_and(|actual| actual == expected_tree))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let expected = if manifest.yt_dlp.source == "bundled" {
+            _hashes.yt_dlp
+        } else {
+            manifest.yt_dlp.sha256.as_deref().unwrap_or_default()
+        };
+        hash_file(&paths.yt_dlp).is_ok_and(|hash| hash == expected)
+    }
 }
 
 fn make_manifest(app_version: &str) -> Result<EngineManifest, String> {
@@ -340,6 +783,7 @@ fn make_manifest(app_version: &str) -> Result<EngineManifest, String> {
             state: "good".to_owned(),
             installed_at,
             sha256: None,
+            tree_sha256: None,
         },
         baseline_app_version: app_version.to_owned(),
         failed_versions: Vec::new(),
@@ -349,6 +793,54 @@ fn make_manifest(app_version: &str) -> Result<EngineManifest, String> {
         reverted_version: None,
         pending_sha256: None,
     })
+}
+
+const YT_DLP_CACHE_MAX_BYTES: u64 = 32 * 1024 * 1024;
+const YT_DLP_CACHE_MAX_FILES: usize = 256;
+
+/// Ensure the app-private yt-dlp cache directory exists before running yt-dlp.
+pub(crate) fn ensure_yt_dlp_cache_dir(paths: &EnginePaths) {
+    let dir = paths.yt_dlp_cache_dir();
+    if let Err(error) = fs::create_dir_all(&dir) {
+        crate::diagnostics::log_warn(
+            "engine",
+            format!("could not create yt-dlp cache directory: {error}"),
+        );
+    }
+}
+
+/// Keep the app-private yt-dlp cache strictly bounded inside app data.
+fn prune_yt_dlp_cache(cache_dir: &Path) {
+    if !cache_dir.is_dir() {
+        return;
+    }
+    let mut stack = vec![cache_dir.to_path_buf()];
+    let mut total_bytes = 0u64;
+    let mut total_files = 0usize;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else if meta.is_file() {
+                total_files += 1;
+                total_bytes = total_bytes.saturating_add(meta.len());
+                if total_bytes > YT_DLP_CACHE_MAX_BYTES || total_files > YT_DLP_CACHE_MAX_FILES {
+                    let _ = fs::remove_dir_all(cache_dir);
+                    let _ = fs::create_dir_all(cache_dir);
+                    return;
+                }
+            }
+        }
+    }
 }
 
 fn clean_orphaned_stages(data: &Path) {
@@ -408,25 +900,27 @@ fn prepare_with(
             .is_some_and(|manifest| manifest.baseline_app_version == app_version)
     {
         clean_orphaned_stages(data);
+        prune_yt_dlp_cache(&active_paths.yt_dlp_cache_dir());
         return Ok(active_paths);
     }
 
     // Only the pinned installation resources may become an active engine.
-    let source_paths = EnginePaths::in_dir(resources);
-    verify_files(&source_paths, hashes)?;
+    let source_resources = ResourcePaths::in_dir(resources);
+    verify_resources(&source_resources, hashes)?;
     let id = uuid::Uuid::new_v4();
     let stage = data.join(format!(".engine-stage-{id}"));
     let backup = data.join(format!(".engine-backup-{id}"));
     fs::create_dir(&stage).map_err(|error| error.to_string())?;
     let result = (|| {
         let staged_paths = EnginePaths::in_dir(&stage);
-        for ((source, _), (destination, _)) in source_paths
-            .entries(hashes)
-            .iter()
-            .zip(staged_paths.entries(hashes))
-        {
-            fs::copy(source, destination).map_err(|error| error.to_string())?;
-        }
+        fs::copy(&source_resources.ffmpeg, &staged_paths.ffmpeg)
+            .map_err(|error| error.to_string())?;
+        fs::copy(&source_resources.quickjs, &staged_paths.quickjs)
+            .map_err(|error| error.to_string())?;
+        #[cfg(target_os = "macos")]
+        fs::copy(&source_resources.ffprobe, &staged_paths.ffprobe)
+            .map_err(|error| error.to_string())?;
+
         let mut manifest = previous.clone().unwrap_or(make_manifest(app_version)?);
         let retain_updated = previous
             .as_ref()
@@ -434,8 +928,21 @@ fn prepare_with(
             && manifest.yt_dlp.source == "updated"
             && !newer(YT_DLP_VERSION, &manifest.yt_dlp.version);
         if retain_updated {
-            fs::copy(&active_paths.yt_dlp, &staged_paths.yt_dlp)
-                .map_err(|error| error.to_string())?;
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            {
+                let active_dir = active_paths
+                    .yt_dlp_dir()
+                    .ok_or("active yt-dlp directory missing")?;
+                let stage_dir = staged_paths
+                    .yt_dlp_dir()
+                    .ok_or("staged yt-dlp directory missing")?;
+                copy_dir_recursive(&active_dir, &stage_dir)?;
+            }
+            #[cfg(target_os = "macos")]
+            {
+                fs::copy(&active_paths.yt_dlp, &staged_paths.yt_dlp)
+                    .map_err(|error| error.to_string())?;
+            }
         } else {
             if manifest.yt_dlp.source == "updated" && !healthy {
                 manifest
@@ -444,6 +951,19 @@ fn prepare_with(
                 manifest.reverted_version = Some(manifest.yt_dlp.version.clone());
             }
             manifest.yt_dlp = make_manifest(app_version)?.yt_dlp;
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            {
+                let stage_dir = staged_paths
+                    .yt_dlp_dir()
+                    .ok_or("staged yt-dlp directory missing")?;
+                extract_yt_dlp_archive(&source_resources.yt_dlp_archive, &stage_dir)?;
+                manifest.yt_dlp.tree_sha256 = Some(hash_tree(&stage_dir)?);
+            }
+            #[cfg(target_os = "macos")]
+            {
+                fs::copy(&source_resources.yt_dlp, &staged_paths.yt_dlp)
+                    .map_err(|error| error.to_string())?;
+            }
         }
         manifest.baseline_app_version = app_version.to_owned();
         if manifest.pending_version.is_some() {
@@ -462,29 +982,46 @@ fn prepare_with(
                 manifest.pending_sha256 = None;
             }
         }
-        if !retain_updated {
-            verify_files(&staged_paths, hashes)?;
-        } else {
-            let expected = manifest
-                .yt_dlp
-                .sha256
-                .as_deref()
-                .ok_or("updated hash missing")?;
-            if hash_file(&staged_paths.yt_dlp)? != expected {
-                return Err("updated copy changed during staging".into());
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            verify_tool_files(&staged_paths, hashes)?;
+            if !yt_is_verified(&staged_paths, &manifest, hashes) {
+                return Err("staged yt-dlp tree verification failed".into());
             }
-            for (path, hash) in [
-                (&staged_paths.ffmpeg, hashes.ffmpeg),
-                (&staged_paths.quickjs, hashes.quickjs),
-            ] {
-                if hash_file(path)? != hash {
-                    return Err("baseline tool checksum mismatch".into());
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if !retain_updated {
+                verify_files(&staged_paths, hashes)?;
+            } else {
+                let expected = manifest
+                    .yt_dlp
+                    .sha256
+                    .as_deref()
+                    .ok_or("updated hash missing")?;
+                if hash_file(&staged_paths.yt_dlp)? != expected {
+                    return Err("updated copy changed during staging".into());
+                }
+                for (path, hash) in [
+                    (&staged_paths.ffmpeg, hashes.ffmpeg),
+                    (&staged_paths.quickjs, hashes.quickjs),
+                    (&staged_paths.ffprobe, hashes.ffprobe),
+                ] {
+                    if hash_file(path)? != hash {
+                        return Err("baseline tool checksum mismatch".into());
+                    }
                 }
             }
         }
-        for (path, _) in staged_paths.entries(hashes) {
+        for path in [
+            &staged_paths.yt_dlp,
+            &staged_paths.ffmpeg,
+            &staged_paths.quickjs,
+        ] {
             set_executable(path)?;
         }
+        #[cfg(target_os = "macos")]
+        set_executable(&staged_paths.ffprobe)?;
         check(&staged_paths, &manifest.yt_dlp.version)?;
         let mut file =
             File::create(stage.join("engine.json")).map_err(|error| error.to_string())?;
@@ -530,6 +1067,20 @@ pub fn bootstrap(resources: &Path, data: &Path, app_version: &str) -> EngineStat
     }
 }
 
+#[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
+pub(crate) fn build_test_yt_dlp_zip(exe_bytes: &[u8], internal_bytes: &[u8]) -> Vec<u8> {
+    use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
+    let cursor = std::io::Cursor::new(Vec::new());
+    let mut writer = ZipWriter::new(cursor);
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+    writer.add_directory("_internal", options).unwrap();
+    writer.start_file("_internal/runtime.dat", options).unwrap();
+    writer.write_all(internal_bytes).unwrap();
+    writer.start_file(YT_DLP_FILENAME, options).unwrap();
+    writer.write_all(exe_bytes).unwrap();
+    writer.finish().unwrap().into_inner()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -548,18 +1099,31 @@ mod tests {
             let resources = root.join("resources");
             let data = root.join("data");
             fs::create_dir_all(&resources).unwrap();
-            let files = EnginePaths::in_dir(&resources);
-            fs::write(&files.yt_dlp, b"yt-dlp stub").unwrap();
+            let files = ResourcePaths::in_dir(&resources);
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            let yt_path = {
+                fs::write(
+                    &files.yt_dlp_archive,
+                    build_test_yt_dlp_zip(b"yt-dlp stub", b"runtime stub"),
+                )
+                .unwrap();
+                &files.yt_dlp_archive
+            };
+            #[cfg(target_os = "macos")]
+            let yt_path = {
+                fs::write(&files.yt_dlp, b"yt-dlp stub").unwrap();
+                &files.yt_dlp
+            };
             fs::write(&files.ffmpeg, b"ffmpeg stub").unwrap();
             fs::write(&files.quickjs, b"quickjs stub").unwrap();
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(target_os = "macos")]
             fs::write(&files.ffprobe, b"ffprobe stub").unwrap();
             let hashes = vec![
-                hash_file(&files.yt_dlp).unwrap(),
+                hash_file(yt_path).unwrap(),
                 hash_file(&files.ffmpeg).unwrap(),
                 hash_file(&files.quickjs).unwrap(),
             ];
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(target_os = "macos")]
             let hashes = {
                 let mut hashes = hashes;
                 hashes.push(hash_file(&files.ffprobe).unwrap());
@@ -578,7 +1142,7 @@ mod tests {
                 yt_dlp: &self.hashes[0],
                 ffmpeg: &self.hashes[1],
                 quickjs: &self.hashes[2],
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(target_os = "macos")]
                 ffprobe: &self.hashes[3],
             }
         }
@@ -597,6 +1161,23 @@ mod tests {
                 },
                 |from, to| fs::rename(from, to),
             )
+        }
+    }
+
+    fn verify_active(paths: &EnginePaths, data: &Path, hashes: &Hashes<'_>) -> Result<(), String> {
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            verify_tool_files(paths, hashes)?;
+            let manifest = read_manifest(data)?;
+            if !yt_is_verified(paths, &manifest, hashes) {
+                return Err("yt-dlp onedir tree verification failed".into());
+            }
+            Ok(())
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = data;
+            verify_files(paths, hashes)
         }
     }
 
@@ -633,7 +1214,7 @@ mod tests {
     fn first_launch_writes_verified_copies_and_manifest_under_app_data() {
         let fixture = Fixture::new();
         let paths = fixture.prepare("0.0.1").unwrap();
-        verify_files(&paths, &fixture.hashes()).unwrap();
+        verify_active(&paths, &fixture.data, &fixture.hashes()).unwrap();
         let manifest = fs::read_to_string(fixture.data.join("engine/engine.json")).unwrap();
         let value: serde_json::Value = serde_json::from_str(&manifest).unwrap();
         assert_eq!(value["ytDlp"]["version"], YT_DLP_VERSION);
@@ -643,6 +1224,25 @@ mod tests {
             .as_str()
             .unwrap()
             .ends_with('Z'));
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            assert!(value["ytDlp"]["treeSha256"].as_str().is_some());
+            assert_eq!(
+                fs::read(
+                    fixture
+                        .data
+                        .join("engine")
+                        .join(YT_DLP_DIRNAME)
+                        .join("_internal/runtime.dat")
+                )
+                .unwrap(),
+                b"runtime stub"
+            );
+            assert_eq!(
+                paths.app_data_dir().as_deref(),
+                Some(fixture.data.as_path())
+            );
+        }
         assert_eq!(value["baselineAppVersion"], "0.0.1");
         assert_eq!(value["failedVersions"], serde_json::json!([]));
         assert!(value["lastUpdateCheck"].is_null());
@@ -652,12 +1252,13 @@ mod tests {
             for path in [&paths.yt_dlp, &paths.ffmpeg, &paths.quickjs] {
                 assert_ne!(fs::metadata(path).unwrap().permissions().mode() & 0o111, 0);
             }
+            #[cfg(target_os = "macos")]
             assert_ne!(
                 fs::metadata(&paths.ffprobe).unwrap().permissions().mode() & 0o111,
                 0
             );
             for (path, expected) in
-                EnginePaths::in_dir(&fixture.resources).entries(&fixture.hashes())
+                ResourcePaths::in_dir(&fixture.resources).entries(&fixture.hashes())
             {
                 assert_eq!(hash_file(path).unwrap(), expected);
             }
@@ -680,24 +1281,61 @@ mod tests {
     #[test]
     fn corrupt_active_copy_is_replaced_from_verified_resources() {
         let fixture = Fixture::new();
-        fixture.prepare("0.0.1").unwrap();
-        fs::write(
-            fixture.data.join("engine").join(YT_DLP_FILENAME),
-            b"corrupt",
-        )
-        .unwrap();
         let paths = fixture.prepare("0.0.1").unwrap();
-        verify_files(&paths, &fixture.hashes()).unwrap();
+        fs::write(&paths.yt_dlp, b"corrupt").unwrap();
+        let paths = fixture.prepare("0.0.1").unwrap();
+        verify_active(&paths, &fixture.data, &fixture.hashes()).unwrap();
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[test]
+    fn tampered_internal_file_is_rejected_and_reextracted() {
+        let fixture = Fixture::new();
+        let paths = fixture.prepare("0.0.1").unwrap();
+        let internal = paths.yt_dlp_dir().unwrap().join("_internal/runtime.dat");
+        fs::write(&internal, b"tampered runtime").unwrap();
+        let manifest = read_manifest(&fixture.data).unwrap();
+        assert!(!yt_is_verified(&paths, &manifest, &fixture.hashes()));
+        let paths = fixture.prepare("0.0.1").unwrap();
+        assert_eq!(fs::read(&internal).unwrap(), b"runtime stub");
+        verify_active(&paths, &fixture.data, &fixture.hashes()).unwrap();
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[test]
+    fn extract_yt_dlp_archive_rejects_zip_slip() {
+        use zip::{write::SimpleFileOptions, ZipWriter};
+        let root = std::env::temp_dir().join(format!("zownload-zipslip-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let archive = root.join("bad.zip");
+        let dest = root.join("dest/yt-dlp");
+        {
+            let file = File::create(&archive).unwrap();
+            let mut writer = ZipWriter::new(file);
+            writer
+                .start_file("../escape.txt", SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(b"evil").unwrap();
+            writer.finish().unwrap();
+        }
+        let err = extract_yt_dlp_archive(&archive, &dest).unwrap_err();
+        assert!(err.contains("unsafe archive entry"));
+        assert!(!root.join("dest/escape.txt").exists());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn missing_or_corrupt_resources_are_rejected_before_activation() {
         let fixture = Fixture::new();
-        let yt = fixture.resources.join(YT_DLP_FILENAME);
-        fs::remove_file(&yt).unwrap();
+        let resources = ResourcePaths::in_dir(&fixture.resources);
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        let yt = &resources.yt_dlp_archive;
+        #[cfg(target_os = "macos")]
+        let yt = &resources.yt_dlp;
+        fs::remove_file(yt).unwrap();
         assert!(fixture.prepare("0.0.1").is_err());
         assert!(!fixture.data.join("engine").exists());
-        fs::write(&yt, b"wrong").unwrap();
+        fs::write(yt, b"wrong").unwrap();
         assert!(fixture
             .prepare("0.0.1")
             .unwrap_err()
@@ -723,8 +1361,9 @@ mod tests {
             fs::read(fixture.data.join("engine/engine.json")).unwrap(),
             before
         );
-        verify_files(
+        verify_active(
             &EnginePaths::in_dir(&fixture.data.join("engine")),
+            &fixture.data,
             &fixture.hashes(),
         )
         .unwrap();
@@ -762,6 +1401,10 @@ mod tests {
         manifest.yt_dlp.source = "updated".into();
         manifest.yt_dlp.state = "probation".into();
         manifest.yt_dlp.sha256 = Some(hash_file(&paths.yt_dlp).unwrap());
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            manifest.yt_dlp.tree_sha256 = Some(hash_tree(&paths.yt_dlp_dir().unwrap()).unwrap());
+        }
         manifest.failed_versions = vec!["2026.09.10".into()];
         manifest.last_update_check = Some("2026-10-28T10:00:00Z".into());
         write_manifest(&fixture.data, &manifest).unwrap();
@@ -786,13 +1429,17 @@ mod tests {
         manifest.yt_dlp.version = "2026.10.21".into();
         manifest.yt_dlp.source = "updated".into();
         manifest.yt_dlp.sha256 = Some(hash_file(&paths.yt_dlp).unwrap());
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            manifest.yt_dlp.tree_sha256 = Some(hash_tree(&paths.yt_dlp_dir().unwrap()).unwrap());
+        }
         write_manifest(&fixture.data, &manifest).unwrap();
-        let resources = EnginePaths::in_dir(&fixture.resources);
+        let resources = ResourcePaths::in_dir(&fixture.resources);
         fs::write(&resources.ffmpeg, b"new ffmpeg").unwrap();
         fs::write(&resources.quickjs, b"new quickjs").unwrap();
         fixture.hashes[1] = hash_file(&resources.ffmpeg).unwrap();
         fixture.hashes[2] = hash_file(&resources.quickjs).unwrap();
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(target_os = "macos")]
         {
             fs::write(&resources.ffprobe, b"new ffprobe").unwrap();
             fixture.hashes[3] = hash_file(&resources.ffprobe).unwrap();
@@ -801,7 +1448,7 @@ mod tests {
         assert_eq!(fs::read(&paths.yt_dlp).unwrap(), b"updated yt-dlp stub");
         assert_eq!(fs::read(&paths.ffmpeg).unwrap(), b"new ffmpeg");
         assert_eq!(fs::read(&paths.quickjs).unwrap(), b"new quickjs");
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(target_os = "macos")]
         assert_eq!(fs::read(&paths.ffprobe).unwrap(), b"new ffprobe");
     }
 
@@ -819,6 +1466,11 @@ mod tests {
             manifest.yt_dlp.version = active_version.into();
             manifest.yt_dlp.source = "updated".into();
             manifest.yt_dlp.sha256 = Some(hash_file(&paths.yt_dlp).unwrap());
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            {
+                manifest.yt_dlp.tree_sha256 =
+                    Some(hash_tree(&paths.yt_dlp_dir().unwrap()).unwrap());
+            }
             write_manifest(&fixture.data, &manifest).unwrap();
             fixture.prepare("0.0.2").unwrap();
             assert_eq!(
@@ -881,6 +1533,10 @@ mod tests {
         manifest.yt_dlp.version = "2026.10.21".into();
         manifest.yt_dlp.source = "updated".into();
         manifest.yt_dlp.sha256 = Some("a".repeat(64));
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            manifest.yt_dlp.tree_sha256 = Some("b".repeat(64));
+        }
         manifest.failed_versions.push("2026.09.10".into());
         manifest.last_update_check = Some("2026-10-28T10:00:00Z".into());
         write_manifest(&fixture.data, &manifest).unwrap();
@@ -891,7 +1547,7 @@ mod tests {
         assert!(restored.failed_versions.contains(&"2026.10.21".into()));
         assert!(restored.failed_versions.contains(&"2026.09.10".into()));
         assert_eq!(restored.last_update_check, manifest.last_update_check);
-        verify_files(&paths, &fixture.hashes()).unwrap();
+        verify_active(&paths, &fixture.data, &fixture.hashes()).unwrap();
     }
 
     #[test]
@@ -922,9 +1578,9 @@ mod tests {
                 assert!(paths.yt_dlp.starts_with(&data));
                 assert!(paths.ffmpeg.starts_with(&data));
                 assert!(paths.quickjs.starts_with(&data));
-                #[cfg(any(target_os = "linux", target_os = "macos"))]
+                #[cfg(target_os = "macos")]
                 assert!(paths.ffprobe.starts_with(&data));
-                verify_files(&paths, &BASELINE_HASHES).unwrap();
+                verify_active(&paths, &data, &BASELINE_HASHES).unwrap();
             }
             EngineStatus::Unavailable(reason) => {
                 panic!("real baseline health check failed: {reason}")

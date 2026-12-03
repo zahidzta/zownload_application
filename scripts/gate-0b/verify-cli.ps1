@@ -219,7 +219,7 @@ if (-not $Case) { throw 'Specify -Case analyze, mp3-singles, mp3-playlist, mp4, 
 $source = Read-Lock (Join-Path $root 'docs\engine-sources.md') 'source-lock'
 $fixtures = Read-Lock (Join-Path $root 'docs\gates\evidence\0b\fixtures.md') 'fixture-lock'
 Assert-Hash $ytDlp $source.ytDlp.binaries.windowsX64.sha256
-Assert-Hash $quickJs 'bec67f8f87fa22958d3ab8be5508088116b8bff90032323d82c94545e1698b83'
+Assert-Hash $quickJs '54c14e5daf8165ced474a1e19b7be6e38d56e3d94412867ea6651a1c7cbc074b'
 if ($source.ytDlp.ejsVersion -ne $source.ejs.version) { throw 'yt-dlp/EJS source lock mismatch' }
 
 # Recheck fixture availability immediately before interpreting a CLI failure.

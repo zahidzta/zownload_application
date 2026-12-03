@@ -58,7 +58,7 @@ elseif ($Case -eq 'diagnostics') {
         & cargo fmt --check --manifest-path src-tauri/Cargo.toml
         Assert-True ($LASTEXITCODE -eq 0) "cargo fmt --check failed with exit code $LASTEXITCODE."
 
-        $hasWinResources = Test-Path -LiteralPath (Join-Path $root 'src-tauri\resources\windows-engine\yt-dlp.exe') -PathType Leaf
+        $hasWinResources = Test-Path -LiteralPath (Join-Path $root 'src-tauri\resources\windows-engine\yt-dlp_win.zip') -PathType Leaf
         $hadTauriConfig = Test-Path Env:TAURI_CONFIG
         $prevTauriConfig = $env:TAURI_CONFIG
         if (-not $hasWinResources) {
@@ -190,7 +190,7 @@ elseif ($Case -eq 'performance') {
         & npm.cmd run test:ui
         Assert-True ($LASTEXITCODE -eq 0) "npm run test:ui failed with exit code $LASTEXITCODE."
 
-        $hasWinResources = Test-Path -LiteralPath (Join-Path $root 'src-tauri\resources\windows-engine\yt-dlp.exe') -PathType Leaf
+        $hasWinResources = Test-Path -LiteralPath (Join-Path $root 'src-tauri\resources\windows-engine\yt-dlp_win.zip') -PathType Leaf
         $hadTauriConfig = Test-Path Env:TAURI_CONFIG
         $prevTauriConfig = $env:TAURI_CONFIG
         if (-not $hasWinResources) {
@@ -287,7 +287,7 @@ elseif ($Case -eq 'i18n') {
         & cargo fmt --check --manifest-path src-tauri/Cargo.toml
         Assert-True ($LASTEXITCODE -eq 0) "cargo fmt --check failed with exit code $LASTEXITCODE."
 
-        $hasWinResources = Test-Path -LiteralPath (Join-Path $root 'src-tauri\resources\windows-engine\yt-dlp.exe') -PathType Leaf
+        $hasWinResources = Test-Path -LiteralPath (Join-Path $root 'src-tauri\resources\windows-engine\yt-dlp_win.zip') -PathType Leaf
         $hadTauriConfig = Test-Path Env:TAURI_CONFIG
         $prevTauriConfig = $env:TAURI_CONFIG
         if (-not $hasWinResources) {

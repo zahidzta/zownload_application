@@ -14,7 +14,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
     thread,
     time::{Duration, Instant},
@@ -61,6 +61,7 @@ pub struct QueueCoordinator {
     downloads: PathBuf,
     emit: Emit,
     control: Mutex<Control>,
+    analysis_cache: OnceLock<Arc<crate::AnalysisCache>>,
 }
 
 fn failure(detail: impl Into<String>) -> AppError {
@@ -95,7 +96,12 @@ impl QueueCoordinator {
             downloads,
             emit,
             control: Mutex::new(Control::default()),
+            analysis_cache: OnceLock::new(),
         })
+    }
+
+    pub(crate) fn attach_analysis_cache(&self, cache: Arc<crate::AnalysisCache>) {
+        let _ = self.analysis_cache.set(cache);
     }
 
     fn db(&self) -> Result<std::sync::MutexGuard<'_, Database>, AppError> {
@@ -169,6 +175,16 @@ impl QueueCoordinator {
         title: Option<String>,
         thumbnail: Option<String>,
     ) -> Result<String, AppError> {
+        self.enqueue_with_metadata_and_snapshot(request, title, thumbnail, None)
+    }
+
+    pub fn enqueue_with_metadata_and_snapshot(
+        self: &Arc<Self>,
+        request: DownloadRequest,
+        title: Option<String>,
+        thumbnail: Option<String>,
+        playlist_snapshot: Option<(String, crate::playlist::PlaylistSnapshot)>,
+    ) -> Result<String, AppError> {
         let control = self
             .control
             .lock()
@@ -194,7 +210,7 @@ impl QueueCoordinator {
         } else {
             Progress::Single { percent: 0.0 }
         };
-        let item = QueueItem {
+        let mut item = QueueItem {
             id: id.clone(),
             request,
             title: title
@@ -222,6 +238,23 @@ impl QueueCoordinator {
             item.request.is_playlist.then_some(settings.zip_playlists),
         )
         .map_err(|error| failure(error.to_string()))?;
+        if item.request.is_playlist {
+            if let Some((raw_title, snapshot)) = playlist_snapshot {
+                if matches!(
+                    db.save_playlist_snapshot(&id, &raw_title, &snapshot),
+                    Ok(true)
+                ) {
+                    item.title = Some(raw_title);
+                    item.progress = Progress::Playlist {
+                        done: 0,
+                        failed: 0,
+                        total: snapshot.entries.len() as u32,
+                        current_title: snapshot.entries.first().map(|entry| entry.title.clone()),
+                        current_percent: 0.0,
+                    };
+                }
+            }
+        }
         drop(db);
         (self.emit)(QueueEvent::Updated(item));
         drop(control);
@@ -273,7 +306,7 @@ impl QueueCoordinator {
             return Ok(());
         };
         item.status = if expanded {
-            ItemStatus::Queued
+            ItemStatus::Downloading
         } else {
             ItemStatus::Analyzing
         };
@@ -682,7 +715,7 @@ impl QueueCoordinator {
                         .map(|entry| entry.title.clone());
                     *current_percent = 0.0;
                 }
-                current.status = ItemStatus::Queued;
+                current.status = ItemStatus::Downloading;
                 if !self
                     .db()?
                     .advance_playlist(&current, next_index)
@@ -700,7 +733,27 @@ impl QueueCoordinator {
             }
         }
         for index in next_index..snapshot.entries.len() {
-            let current = self.item(id)?;
+            {
+                let mut control = self
+                    .control
+                    .lock()
+                    .map_err(|_| failure("queue control lock poisoned"))?;
+                if let Some(active) = control.active.as_mut().filter(|active| active.id == id) {
+                    active.phase = ItemStatus::Downloading;
+                }
+            }
+            let mut current = self.item(id)?;
+            current.status = ItemStatus::Downloading;
+            if let Progress::Playlist {
+                current_title,
+                current_percent,
+                ..
+            } = &mut current.progress
+            {
+                *current_title = Some(snapshot.entries[index].title.clone());
+                *current_percent = 0.0;
+            }
+            self.save(&current)?;
             let result = self.playlist_entry(
                 engine,
                 &mut disk,
@@ -791,7 +844,12 @@ impl QueueCoordinator {
                 return Ok(());
             }
             let pause_after_entry = closing || active.intent == Intent::Pause;
-            active.phase = ItemStatus::Queued;
+            let next_status = if pause_after_entry {
+                ItemStatus::Paused
+            } else {
+                ItemStatus::Downloading
+            };
+            active.phase = next_status;
             let mut current = self.item(id)?;
             if fatal {
                 return Err(result.err().expect("fatal result is an error"));
@@ -815,7 +873,7 @@ impl QueueCoordinator {
                     .map(|entry| entry.title.clone());
                 *current_percent = 0.0;
             }
-            current.status = ItemStatus::Queued;
+            current.status = next_status;
             if !self
                 .db()?
                 .advance_playlist(&current, index)
@@ -823,10 +881,8 @@ impl QueueCoordinator {
             {
                 return Err(failure("playlist row was removed"));
             }
-            (self.emit)(QueueEvent::Updated(current.clone()));
+            (self.emit)(QueueEvent::Updated(current));
             if pause_after_entry {
-                current.status = ItemStatus::Paused;
-                self.save(&current)?;
                 return Ok(());
             }
         }
@@ -987,21 +1043,33 @@ impl QueueCoordinator {
                     .put_download_paths(record)
                     .map_err(|error| failure(error.to_string()))
             };
+            let cached_info = self
+                .analysis_cache
+                .get()
+                .and_then(|cache| cache.lookup_single_info(&item.request.url));
             let result = match updater::begin_invocation(&self.app_data) {
                 Ok((read_lease, _probation_guard, probation)) => {
                     let mut broken = false;
-                    let first = single::run_single_classified(
+                    let mut cache_invalidated = false;
+                    let first = single::run_single_with_cache_classified(
                         engine,
                         &self.supervisor,
                         &mut disk,
                         &self.app_data,
                         &id,
                         &item.request,
+                        cached_info.as_deref(),
                         &cancel,
                         Arc::clone(&observe),
                         &mut persist,
+                        &mut cache_invalidated,
                         &mut broken,
                     );
+                    if cache_invalidated {
+                        if let Some(cache) = self.analysis_cache.get() {
+                            cache.invalidate_single_info(&item.request.url);
+                        }
+                    }
                     if broken && !cancel.load(Ordering::SeqCst) && probation.is_some() {
                         drop(read_lease);
                         let fallback = match updater::slot().write() {
@@ -1465,6 +1533,89 @@ mod tests {
         coordinator.observe_playlist(&id, single::Observation::PostProcessing, &clock);
         assert_eq!(events.lock().unwrap().len(), 3);
 
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[test]
+    fn kick_sets_expanded_playlist_to_downloading() {
+        let db_path = test_path();
+        let root = std::env::temp_dir().join(format!("zownload-pl-kick-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let db = Arc::new(Mutex::new(Database::open_at(&db_path).unwrap()));
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&events);
+        let emit: Emit = Arc::new(move |event| {
+            recorded.lock().unwrap().push(event);
+        });
+        let supervisor = Supervisor::install().unwrap();
+        let coordinator = QueueCoordinator::new(
+            Arc::clone(&db),
+            Some(EnginePaths {
+                yt_dlp: root.join("missing-ytdlp"),
+                ffmpeg: root.join("missing-ffmpeg"),
+                quickjs: root.join("missing-qjs"),
+                #[cfg(target_os = "macos")]
+                ffprobe: root.join("missing-ffprobe"),
+            }),
+            supervisor,
+            root.join("app_data"),
+            None,
+            root.join("downloads"),
+            emit,
+        );
+
+        let id = uuid::Uuid::new_v4().to_string();
+        {
+            let mut guard = db.lock().unwrap();
+            guard
+                .insert_queue_item_with_options(
+                    &QueueItem {
+                        id: id.clone(),
+                        request: DownloadRequest {
+                            url: "https://example.com/playlist".into(),
+                            format: Format::Mp3,
+                            quality: Quality::Max,
+                            is_playlist: true,
+                        },
+                        title: Some("Playlist".into()),
+                        thumbnail: None,
+                        status: ItemStatus::Queued,
+                        progress: Progress::Playlist {
+                            done: 0,
+                            failed: 0,
+                            total: 1,
+                            current_title: Some("Track 1".into()),
+                            current_percent: 0.0,
+                        },
+                        error: None,
+                    },
+                    None,
+                    Some(false),
+                )
+                .unwrap();
+            guard
+                .save_playlist_snapshot(
+                    &id,
+                    "Playlist",
+                    &crate::playlist::PlaylistSnapshot {
+                        entries: vec![PlaylistEntry {
+                            title: "Track 1".into(),
+                            url: "https://example.com/1".into(),
+                        }],
+                        next_index: 0,
+                    },
+                )
+                .unwrap();
+        }
+
+        coordinator.kick().unwrap();
+        assert!(matches!(
+            events.lock().unwrap().first(),
+            Some(QueueEvent::Updated(item)) if item.id == id && item.status == ItemStatus::Downloading
+        ));
+
+        thread::sleep(Duration::from_millis(50));
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_file(&db_path);
     }

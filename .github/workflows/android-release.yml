@@ -1,28 +1,48 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 zahidzta
 
-name: Android release guard
+name: Android arm64-v8a release
 
 on:
   pull_request:
     paths:
       - ".github/workflows/android-release.yml"
+      - "scripts/gate-5a/stage-android-package.ps1"
       - "scripts/gate-5c/**"
+      - "scripts/gate-6b/**"
       - "src-tauri/**"
       - "package.json"
       - "package-lock.json"
   workflow_dispatch:
     inputs:
-      release_tag:
-        description: Optional target release tag (blocked while 5A-06 blocker stays open)
-        required: false
+      draft_release_id:
+        description: ID of the owner-created draft/prerelease
+        required: true
         type: string
+      release_tag:
+        description: Existing release tag, for example app-v0.0.5
+        required: true
+        type: string
+      expected_state:
+        description: Expected GitHub release state during unified verification
+        required: true
+        type: choice
+        default: draft
+        options:
+          - draft
+          - prerelease
+          - published
+      verify_only:
+        description: Skip APK build/upload and only verify the 10-asset v1 release
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: gate-5c-android-${{ github.ref }}
+  group: release-android-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -31,9 +51,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: Verify Android allowlist, ABI, certificate, and payload provenance rules
+      - name: Verify Android allowlist, ABI, certificate, and unified 10-asset verifier
         run: |
           python3 scripts/gate-5c/test-release-android.py
+          python3 scripts/gate-6b/test-verify-release.py
           python3 - <<'PY'
           import json
           from pathlib import Path
@@ -41,21 +62,252 @@ jobs:
           cfg = json.loads(Path("scripts/gate-5c/release-config.json").read_text(encoding="utf-8"))
           assert cfg["abi"] == "arm64-v8a"
           assert cfg["canonicalAssetPattern"] == "Zownload_<version>_arm64-v8a.apk"
-          assert len(cfg["signing"]["certSha256"]) == 64
-          print("Verified release-config.json public certificate fingerprint and ABI policy.")
+          assert cfg["signing"]["certSha256"] == "b2260319c0cad655bc1e13646005569966ba28ef307c685182fecdd85ab1d86b"
+          print("Verified release-config.json public certificate fingerprint and arm64-v8a ABI policy.")
           PY
 
-  android-release-blocker-guard:
-    if: github.event_name == 'workflow_dispatch' && github.actor == 'zahidzta'
+  owner-android-draft-release:
+    if: github.event_name == 'workflow_dispatch' && github.actor == 'zahidzta' && inputs.verify_only != true
     needs: release-helper-test
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      RUSTUP_TOOLCHAIN: "1.99.1"
     steps:
       - uses: actions/checkout@v7
-      - name: Enforce 5A-06 Android distribution blocker (no CI APK uploads or draft writes)
+
+      - name: Validate release secrets, version alignment, and release metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRAFT_RELEASE_ID: ${{ inputs.draft_release_id }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          KEYSTORE_B64: ${{ secrets.ZOWNLOAD_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ZOWNLOAD_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ZOWNLOAD_ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ZOWNLOAD_ANDROID_KEY_PASSWORD }}
         run: |
-          echo "::notice::Gate 5C keeps the 5A-06 distribution blocker open; APKs stay local until owner closure."
-          echo "Expected local/future signing inputs: ZOWNLOAD_ANDROID_KEYSTORE_PATH, ZOWNLOAD_ANDROID_KEYSTORE_PASSWORD, ZOWNLOAD_ANDROID_KEY_ALIAS, ZOWNLOAD_ANDROID_KEY_PASSWORD"
-          if [[ -n "${{ inputs.release_tag }}" ]]; then
-            echo "::error::Android release uploads remain blocked while the 5A-06 distribution blocker is open."
+          test -n "$KEYSTORE_B64" || { echo "::error::Missing ZOWNLOAD_ANDROID_KEYSTORE_BASE64 secret."; exit 1; }
+          test -n "$KEYSTORE_PASS" || { echo "::error::Missing ZOWNLOAD_ANDROID_KEYSTORE_PASSWORD secret."; exit 1; }
+          test -n "$KEY_ALIAS" || { echo "::error::Missing ZOWNLOAD_ANDROID_KEY_ALIAS secret."; exit 1; }
+          test -n "$KEY_PASS" || { echo "::error::Missing ZOWNLOAD_ANDROID_KEY_PASSWORD secret."; exit 1; }
+
+          VERSION="$(python3 - <<'PY'
+          import json
+          from pathlib import Path
+          import re
+
+          tauri_ver = json.loads(Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8"))["version"]
+          props_path = Path("src-tauri/gen/android/app/tauri.properties")
+          if props_path.is_file():
+              props = props_path.read_text(encoding="utf-8")
+              m = re.search(r"(?m)^tauri\.android\.versionName=(.+)$", props)
+              if not m or m.group(1).strip() != tauri_ver:
+                  raise SystemExit("tauri.properties versionName differs from tauri.conf.json version")
+          print(tauri_ver)
+          PY
+          )"
+          if [[ "$RELEASE_TAG" != "app-v$VERSION" ]]; then
+            echo "::error::release_tag ($RELEASE_TAG) differs from app-v$VERSION"
             exit 1
           fi
+          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
+
+          gh api "repos/${{ github.repository }}/releases/${DRAFT_RELEASE_ID}" > "$RUNNER_TEMP/release-before.json"
+          python3 - "$RUNNER_TEMP/release-before.json" "$RELEASE_TAG" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          rel = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          if rel.get("tag_name") != sys.argv[2]:
+              raise SystemExit(f"Release tag mismatch: {rel.get('tag_name')} != {sys.argv[2]}")
+          PY
+          if python3 - "$RUNNER_TEMP/release-before.json" <<'PY'
+          import json, sys
+          from pathlib import Path
+          rel = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+          raise SystemExit(0 if any(a["name"] == "latest.json" for a in rel.get("assets", [])) else 1)
+          PY
+          then
+            gh release download "$RELEASE_TAG" --repo "${{ github.repository }}" --pattern "latest.json" --dir "$RUNNER_TEMP/before" --clobber
+            sha256sum "$RUNNER_TEMP/before/latest.json" | awk '{print $1}' > "$RUNNER_TEMP/latest-before.sha256"
+          fi
+
+      - name: Install Android engine build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes build-essential curl file git libbz2-dev libffi-dev \
+            libgdbm-dev libgdbm-compat-dev liblzma-dev libncurses-dev libreadline-dev \
+            libsqlite3-dev libssl-dev patch pkg-config python3 tar wget xz-utils zlib1g-dev \
+            gcc-13 gnupg
+
+      - name: Set up Node.js 24.22.0
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24.22.0"
+          package-manager-cache: false
+
+      - name: Verify Node and npm pins
+        run: |
+          test "$(node --version)" = "v24.22.0"
+          test "$(npm --version)" = "11.19.1"
+
+      - name: Download and verify pinned Corretto 21
+        run: |
+          curl --fail --location --silent --show-error \
+            "https://corretto.aws/downloads/resources/21.0.11.10.1/amazon-corretto-21.0.11.10.1-linux-x64.tar.gz" \
+            --output "$RUNNER_TEMP/corretto.tar.gz"
+          echo "5b4dc8817df13f88f9bfc434e5d018adb535889ff2fe0ccf758bcebcc216f394  $RUNNER_TEMP/corretto.tar.gz" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/corretto-21"
+          tar -xzf "$RUNNER_TEMP/corretto.tar.gz" -C "$RUNNER_TEMP/corretto-21" --strip-components=1
+          echo "JAVA_HOME=$RUNNER_TEMP/corretto-21" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/corretto-21/bin" >> "$GITHUB_PATH"
+
+      - name: Set up pinned Android SDK and NDK
+        uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: "15859902"
+          packages: "platforms;android-36 build-tools;36.0.0 platform-tools ndk;30.0.16248370"
+          log-accepted-android-sdk-licenses: false
+
+      - name: Verify Android SDK/NDK pins and export paths
+        run: |
+          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/.android/sdk}}"
+          grep -Eq '^Pkg[.]Revision[[:space:]]*=[[:space:]]*22[.]0[[:space:]]*$' "$sdk_root/cmdline-tools/22.0/source.properties"
+          grep -Eq '^Pkg.Revision[[:space:]]*=[[:space:]]*36[.]0[.]0[[:space:]]*$' "$sdk_root/build-tools/36.0.0/source.properties"
+          grep -Eq '^Pkg.Revision[[:space:]]*=[[:space:]]*30[.]0[.]16248370[[:space:]]*$' "$sdk_root/ndk/30.0.16248370/source.properties"
+          test -f "$sdk_root/platforms/android-36/android.jar"
+          echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$sdk_root/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$sdk_root/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$sdk_root/ndk/30.0.16248370" >> "$GITHUB_ENV"
+
+      - name: Install pinned Rust 1.99.1 and aarch64-linux-android target
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          rustup target add aarch64-linux-android --toolchain 1.99.1
+          rustup default 1.99.1
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build and stage verified Android engine payload
+        env:
+          ANDROID_API_LEVEL: "24"
+        run: |
+          bash scripts/gate-5a/build-python-runtime.sh
+          bash scripts/gate-5a/build-ffmpeg.sh
+          bash scripts/gate-0b/build-quickjs.sh android-arm64 --verify
+          pwsh -NoProfile -File scripts/gate-5a/stage-android-package.ps1
+          chmod +x src-tauri/gen/android/gradlew
+
+      - name: Build, sign, and verify arm64-v8a release APK
+        env:
+          ZOWNLOAD_ANDROID_KEYSTORE_BASE64: ${{ secrets.ZOWNLOAD_ANDROID_KEYSTORE_BASE64 }}
+          ZOWNLOAD_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ZOWNLOAD_ANDROID_KEYSTORE_PASSWORD }}
+          ZOWNLOAD_ANDROID_KEY_ALIAS: ${{ secrets.ZOWNLOAD_ANDROID_KEY_ALIAS }}
+          ZOWNLOAD_ANDROID_KEY_PASSWORD: ${{ secrets.ZOWNLOAD_ANDROID_KEY_PASSWORD }}
+        run: |
+          KEYSTORE_FILE="$RUNNER_TEMP/zownload-release.p12"
+          printf '%s' "$ZOWNLOAD_ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_FILE"
+          chmod 600 "$KEYSTORE_FILE"
+          export ZOWNLOAD_ANDROID_KEYSTORE_PATH="$KEYSTORE_FILE"
+
+          npm run android:release
+
+          python3 - "$APP_VERSION" <<'PY'
+          from pathlib import Path
+          import re, sys
+
+          props = Path("src-tauri/gen/android/app/tauri.properties").read_text(encoding="utf-8")
+          m = re.search(r"(?m)^tauri\.android\.versionName=(.+)$", props)
+          if not m or m.group(1).strip() != sys.argv[1]:
+              raise SystemExit("Generated tauri.properties versionName differs from APP_VERSION")
+          PY
+
+          if find src-tauri/gen/android/app/build/outputs -name '*.aab' | grep -q .; then
+            echo "::error::Disallowed AAB output was generated."
+            exit 1
+          fi
+
+          mapfile -t APKS < <(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*-release*.apk' ! -name '*-unsigned*')
+          if [[ "${#APKS[@]}" -ne 1 ]]; then
+            echo "::error::Expected 1 signed release APK, found ${#APKS[@]}"
+            exit 1
+          fi
+
+          STAGE_DIR="$RUNNER_TEMP/android-stage"
+          mkdir -p "$STAGE_DIR"
+          CANONICAL_APK="$STAGE_DIR/Zownload_${APP_VERSION}_arm64-v8a.apk"
+          cp "${APKS[0]}" "$CANONICAL_APK"
+
+          CERT_SHA256="$(python3 -c 'import json; print(json.load(open("scripts/gate-5c/release-config.json"))["signing"]["certSha256"])')"
+          python3 scripts/gate-5c/release-android.py verify-stage --stage-dir "$STAGE_DIR" --version "$APP_VERSION"
+          python3 scripts/gate-5c/release-android.py verify-apk \
+            --apk "$CANONICAL_APK" \
+            --version "$APP_VERSION" \
+            --cert-sha256 "$CERT_SHA256" \
+            --manifest "work/android/gate-5a/5a-06-package/android-engine-manifest.json" \
+            --apksigner "$ANDROID_HOME/build-tools/36.0.0/apksigner"
+
+      - name: Clean up temporary release keystore file
+        if: always()
+        run: |
+          KEYSTORE_FILE="$RUNNER_TEMP/zownload-release.p12"
+          if [[ -f "$KEYSTORE_FILE" ]]; then
+            shred -u "$KEYSTORE_FILE" || rm -f "$KEYSTORE_FILE"
+          fi
+
+      - name: Upload signed arm64-v8a APK to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          CANONICAL_APK="$RUNNER_TEMP/android-stage/Zownload_${APP_VERSION}_arm64-v8a.apk"
+          gh release upload "$RELEASE_TAG" "$CANONICAL_APK" --repo "${{ github.repository }}" --clobber
+          if [[ -f "$RUNNER_TEMP/latest-before.sha256" ]]; then
+            gh release download "$RELEASE_TAG" --repo "${{ github.repository }}" --pattern "latest.json" --dir "$RUNNER_TEMP/after" --clobber
+            AFTER_HASH="$(sha256sum "$RUNNER_TEMP/after/latest.json" | awk '{print $1}')"
+            BEFORE_HASH="$(cat "$RUNNER_TEMP/latest-before.sha256")"
+            test "$AFTER_HASH" = "$BEFORE_HASH"
+          fi
+
+  owner-v1-release-verify:
+    if: always() && github.event_name == 'workflow_dispatch' && github.actor == 'zahidzta' && needs.release-helper-test.result == 'success' && (needs.owner-android-draft-release.result == 'success' || needs.owner-android-draft-release.result == 'skipped')
+    needs: [release-helper-test, owner-android-draft-release]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Minisign for desktop updater signature verification
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes minisign
+
+      - name: Set up Android build-tools for apksigner verification
+        uses: android-actions/setup-android@v4
+        with:
+          cmdline-tools-version: "15859902"
+          packages: "build-tools;36.0.0"
+          log-accepted-android-sdk-licenses: false
+
+      - name: Verify complete 10-asset v1 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          DRAFT_RELEASE_ID: ${{ inputs.draft_release_id }}
+          EXPECTED_STATE: ${{ inputs.expected_state }}
+        run: |
+          VERSION="${RELEASE_TAG#app-v}"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/.android/sdk}}"
+          python3 scripts/gate-6b/verify-release.py verify-github \
+            --tag "$RELEASE_TAG" \
+            --draft-release-id "$DRAFT_RELEASE_ID" \
+            --version "$VERSION" \
+            --expected-state "$EXPECTED_STATE" \
+            --minisign minisign \
+            --apksigner "$SDK_ROOT/build-tools/36.0.0/apksigner"

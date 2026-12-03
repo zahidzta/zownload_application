@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 zahidzta
 
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
@@ -217,9 +219,15 @@ test('FR-62 Developer information displays author, GitHub icon, version, license
   )
   const user = userEvent.setup()
 
+  const tauriConf = JSON.parse(
+    readFileSync(resolve(process.cwd(), 'src-tauri/tauri.conf.json'), 'utf8'),
+  ) as { version?: string }
+  const expectedVersion = tauriConf.version ?? ''
+  expect(expectedVersion).toMatch(/^\d+\.\d+\.\d+/)
+
   expect(screen.getByRole('heading', { name: 'Developer information', level: 3 })).toBeTruthy()
   expect(screen.getByText('Zownload is an open-source project.')).toBeTruthy()
-  expect(screen.getByText('0.0.4')).toBeTruthy()
+  expect(screen.getByText(expectedVersion)).toBeTruthy()
   expect(screen.getByText('GPL-3.0-or-later')).toBeTruthy()
 
   const authorLink = screen.getByRole('link', { name: 'zahidzta' })

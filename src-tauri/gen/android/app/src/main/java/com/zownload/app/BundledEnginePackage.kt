@@ -22,8 +22,8 @@ internal class BundledEnginePackage(private val context: Context) : AndroidEngin
     private lateinit var pythonLibrary: File
     private lateinit var quickJs: File
     private lateinit var ffmpeg: File
-    private lateinit var ffprobe: File
     private lateinit var runner: File
+    private lateinit var ytDlpCacheDir: File
     private lateinit var versions: JSONObject
     private var ytDlpOverlay = ""
 
@@ -37,16 +37,20 @@ internal class BundledEnginePackage(private val context: Context) : AndroidEngin
             runtimeRoot = File(context.noBackupFilesDir, "zownload-engine/python-runtime")
             extractRuntime(runtimeRoot)
             runner = copyRunner(runtimeRoot)
+            ytDlpCacheDir = File(context.cacheDir, "yt-dlp-cache").apply {
+                pruneYtDlpCache(this)
+                mkdirs()
+            }
 
             val nativeDirectory = File(context.applicationInfo.nativeLibraryDir)
             pythonLibrary = findNativeLibrary(nativeDirectory) { it.name == "libpython3.so" }
             quickJs = findNativeLibrary(nativeDirectory) { it.name == "libqjs.so" }
             ffmpeg = findNativeLibrary(nativeDirectory) { it.name == "libffmpeg.so" }
-            ffprobe = findNativeLibrary(nativeDirectory) { it.name == "libffprobe.so" }
             validateStagedPackage()
 
             val activeOverlay = AndroidEngineUpdater.activeArchive(context)
             ytDlpOverlay = activeOverlay?.absolutePath ?: ""
+            importRunnerModule(runtimeRoot)
             versions = try {
                 loadVersions()
             } catch (error: Exception) {
@@ -162,9 +166,9 @@ internal class BundledEnginePackage(private val context: Context) : AndroidEngin
         requestFile.writeText(
             request.put("pythonHome", runtimeRoot.absolutePath)
                 .put("ffmpegPath", ffmpeg.absolutePath)
-                .put("ffprobePath", ffprobe.absolutePath)
                 .put("quickJsPath", quickJs.absolutePath)
                 .put("ytDlpOverlay", ytDlpOverlay)
+                .put("cacheDir", ytDlpCacheDir.absolutePath)
                 .toString(),
             Charsets.UTF_8,
         )
@@ -177,32 +181,13 @@ internal class BundledEnginePackage(private val context: Context) : AndroidEngin
         }, "zownload-engine-progress-$operationId").apply { start() } else null
 
         val argv = JSONArray()
-            .put(runner.absolutePath)
             .put(requestFile.absolutePath)
             .put(resultFile.absolutePath)
             .put(progressFile.absolutePath)
             .put(cancelFile.absolutePath)
             .toString()
         val encodedArgs = Base64.encodeToString(argv.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-        val resultPathLiteral = "'${resultFile.absolutePath.replace("\\", "\\\\").replace("'", "\\'")}'"
-        val source = """
-            try:
-                import base64, json, runpy, sys
-                sys.argv = json.loads(base64.b64decode('$encodedArgs').decode('utf-8'))
-                runpy.run_path(sys.argv[0], run_name='__main__')
-            except BaseException as error:
-                try:
-                    import traceback
-                    detail = traceback.format_exc()
-                except BaseException:
-                    detail = type(error).__name__ + ': ' + str(error)
-                try:
-                    with open($resultPathLiteral, 'w', encoding='utf-8') as output:
-                        output.write(detail)
-                except BaseException:
-                    pass
-                raise
-        """.trimIndent()
+        val source = "__import__('engine_runner').invoke_encoded('$encodedArgs')"
 
         val runStatus = try {
             NativePythonBridge.run(pythonLibrary.absolutePath, runtimeRoot.absolutePath, source)
@@ -260,6 +245,32 @@ internal class BundledEnginePackage(private val context: Context) : AndroidEngin
         }
     }
 
+    private fun pruneYtDlpCache(cacheDir: File) {
+        if (!cacheDir.isDirectory) return
+        val maxBytes = 32L * 1024L * 1024L
+        val maxFiles = 256
+        var totalBytes = 0L
+        var totalFiles = 0
+        val stack = ArrayDeque<File>()
+        stack.addLast(cacheDir)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeLast()
+            val children = current.listFiles() ?: continue
+            for (child in children) {
+                if (child.isDirectory) {
+                    stack.addLast(child)
+                } else if (child.isFile) {
+                    totalFiles += 1
+                    totalBytes += child.length()
+                    if (totalBytes > maxBytes || totalFiles > maxFiles) {
+                        cacheDir.deleteRecursively()
+                        return
+                    }
+                }
+            }
+        }
+    }
+
     private fun extractRuntime(root: File) {
         val marker = File(root, ".ready")
         if (marker.isFile) return
@@ -303,15 +314,37 @@ internal class BundledEnginePackage(private val context: Context) : AndroidEngin
         }
     }
 
+    private fun importRunnerModule(root: File) {
+        val runtimeLiteral = "'${root.absolutePath.replace("\\", "\\\\").replace("'", "\\'")}'"
+        val source = """
+            import sys
+            runtime_dir = $runtimeLiteral
+            if runtime_dir not in sys.path:
+                sys.path.insert(0, runtime_dir)
+            import engine_runner
+        """.trimIndent()
+        val status = NativePythonBridge.run(pythonLibrary.absolutePath, root.absolutePath, source)
+        if (status != 0) {
+            throw EngineBridgeException("engine_missing", "Embedded Python failed to load engine_runner (status $status)")
+        }
+    }
+
     private fun copyRunner(root: File): File {
         val target = File(root, "engine_runner.py")
         // This small script ships with the app, so refresh it on app update
-        // even when the larger extracted Python runtime is already present.
-        context.assets.open("engine_runner.py").use { input ->
-            FileOutputStream(target).use { output ->
-                input.copyTo(output)
-                output.fd.sync()
+        // only when its contents actually change.
+        val assetBytes = context.assets.open("engine_runner.py").use { it.readBytes() }
+        if (target.isFile) {
+            try {
+                if (target.readBytes().contentEquals(assetBytes)) {
+                    return target
+                }
+            } catch (_: IOException) {
             }
+        }
+        FileOutputStream(target).use { output ->
+            output.write(assetBytes)
+            output.fd.sync()
         }
         return target
     }
@@ -322,7 +355,7 @@ internal class BundledEnginePackage(private val context: Context) : AndroidEngin
     }
 
     private fun validateStagedPackage() {
-        val expected = listOf(pythonLibrary, quickJs, ffmpeg, ffprobe)
+        val expected = listOf(pythonLibrary, quickJs, ffmpeg)
         if (expected.any { !it.isFile || !it.canRead() }) {
             throw EngineBridgeException("engine_missing", "The staged Android engine package is incomplete")
         }

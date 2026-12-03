@@ -37,6 +37,7 @@ def sha256_file(path: Path) -> str:
 
 
 def desktop_asset_names(version: str) -> set[str]:
+    # macOS was deferred post-v1 by the owner on 2026-11-29; v1 desktop ships 9 assets.
     return {
         f"Zownload_{version}_x64-setup.exe",
         f"Zownload_{version}_x64-setup.exe.sig",
@@ -46,18 +47,16 @@ def desktop_asset_names(version: str) -> set[str]:
         f"Zownload_{version}_amd64.AppImage.sig",
         f"Zownload_{version}_amd64.deb",
         f"Zownload_{version}_amd64.deb.sig",
-        f"Zownload_{version}_aarch64.dmg",
-        f"Zownload_{version}_aarch64.app.tar.gz",
-        f"Zownload_{version}_aarch64.app.tar.gz.sig",
-        f"Zownload_{version}_x86_64.dmg",
-        f"Zownload_{version}_x86_64.app.tar.gz",
-        f"Zownload_{version}_x86_64.app.tar.gz.sig",
         "latest.json",
     }
 
 
 def android_asset_name(version: str) -> str:
     return f"Zownload_{version}_arm64-v8a.apk"
+
+
+def v1_asset_names(version: str) -> set[str]:
+    return desktop_asset_names(version) | {android_asset_name(version)}
 
 
 def verify_stage(stage_dir: Path, version: str) -> Path:
@@ -148,7 +147,7 @@ def verify_release_allowlist(
     assets = release.get("assets", [])
     names = [asset["name"] for asset in assets]
     require(len(names) == len(set(names)), "Release contains duplicate asset names")
-    expected = desktop_asset_names(version) | {android_asset_name(version)}
+    expected = v1_asset_names(version)
     require(set(names) == expected, f"Release asset allowlist mismatch: {sorted(set(names) ^ expected)}")
     require(
         latest_before.read_bytes() == latest_after.read_bytes(),

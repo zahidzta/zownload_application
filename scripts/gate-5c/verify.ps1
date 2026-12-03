@@ -299,7 +299,7 @@ elseif ($Case -eq 'app-update') {
         Invoke-LoggedStep -Name 'ui-tests' -Exe 'npm.cmd' -Arguments @('run', 'test:ui')
         Invoke-LoggedStep -Name 'cargo-fmt' -Exe 'cargo' -Arguments @('fmt', '--check', '--manifest-path', 'src-tauri/Cargo.toml')
 
-        $hasWinResources = Test-Path -LiteralPath (Join-Path $root 'src-tauri\resources\windows-engine\yt-dlp.exe') -PathType Leaf
+        $hasWinResources = Test-Path -LiteralPath (Join-Path $root 'src-tauri\resources\windows-engine\yt-dlp_win.zip') -PathType Leaf
         $hadTauriConfig = Test-Path Env:TAURI_CONFIG
         $prevTauriConfig = $env:TAURI_CONFIG
         if (-not $hasWinResources) {

@@ -16,21 +16,21 @@ function Assert-Rejected([scriptblock]$action) {
 New-Item -ItemType Directory -Path $case -Force | Out-Null
 try {
     $target = Join-Path $case 'resources'
-    $missing = Join-Path $case 'missing.exe'
+    $missing = Join-Path $case 'missing.zip'
     Assert-Rejected { & $stage -YtDlpPath $missing -Destination $target }
     if (Test-Path -LiteralPath $target) { throw 'Missing input created resources' }
 
     & $stage -Destination $target | Out-Null
-    $original = (Get-FileHash -LiteralPath (Join-Path $target 'yt-dlp.exe') -Algorithm SHA256).Hash
+    $original = (Get-FileHash -LiteralPath (Join-Path $target 'yt-dlp_win.zip') -Algorithm SHA256).Hash
 
-    $bad = Join-Path $case 'bad-yt-dlp.exe'
-    Copy-Item -LiteralPath (Join-Path $target 'yt-dlp.exe') -Destination $bad
+    $bad = Join-Path $case 'bad-yt-dlp_win.zip'
+    Copy-Item -LiteralPath (Join-Path $target 'yt-dlp_win.zip') -Destination $bad
     [IO.File]::AppendAllText($bad, 'corrupt')
     Assert-Rejected { & $stage -YtDlpPath $bad -Destination $target }
-    if ((Get-FileHash -LiteralPath (Join-Path $target 'yt-dlp.exe') -Algorithm SHA256).Hash -ne $original) {
+    if ((Get-FileHash -LiteralPath (Join-Path $target 'yt-dlp_win.zip') -Algorithm SHA256).Hash -ne $original) {
         throw 'Rejected input changed staged resources'
     }
-    foreach ($name in @('yt-dlp.exe', 'ffmpeg.exe', 'qjs.exe')) {
+    foreach ($name in @('yt-dlp_win.zip', 'ffmpeg.exe', 'qjs.exe')) {
         if (-not (Test-Path -LiteralPath (Join-Path $target $name) -PathType Leaf)) {
             throw "Missing staged resource: $name"
         }

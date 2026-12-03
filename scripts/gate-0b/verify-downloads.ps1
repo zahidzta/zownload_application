@@ -37,6 +37,8 @@ $items = @(
     [pscustomobject]@{ Name = 'yt-dlp.exe'; Urls = (Get-DownloadUrls $lock.ytDlp.binaries.windowsX64.url $lock.ytDlp.binaries.windowsX64.fallbackUrls); Hash = $lock.ytDlp.binaries.windowsX64.sha256 },
     [pscustomobject]@{ Name = 'yt-dlp_linux'; Urls = (Get-DownloadUrls $lock.ytDlp.binaries.linuxX64.url $lock.ytDlp.binaries.linuxX64.fallbackUrls); Hash = $lock.ytDlp.binaries.linuxX64.sha256 },
     [pscustomobject]@{ Name = 'yt-dlp_macos'; Urls = (Get-DownloadUrls $lock.ytDlp.binaries.macosUniversal.url $lock.ytDlp.binaries.macosUniversal.fallbackUrls); Hash = $lock.ytDlp.binaries.macosUniversal.sha256 },
+    [pscustomobject]@{ Name = 'yt-dlp_win.zip'; Urls = (Get-DownloadUrls $lock.ytDlp.onedirArchives.windowsX64.url $lock.ytDlp.onedirArchives.windowsX64.fallbackUrls); Hash = $lock.ytDlp.onedirArchives.windowsX64.sha256 },
+    [pscustomobject]@{ Name = 'yt-dlp_linux.zip'; Urls = (Get-DownloadUrls $lock.ytDlp.onedirArchives.linuxX64.url $lock.ytDlp.onedirArchives.linuxX64.fallbackUrls); Hash = $lock.ytDlp.onedirArchives.linuxX64.sha256 },
     [pscustomobject]@{ Name = 'yt_dlp_ejs-0.8.0.tar.gz'; Urls = (Get-DownloadUrls $lock.ejs.source.url $lock.ejs.source.fallbackUrls); Hash = $lock.ejs.source.sha256 },
     [pscustomobject]@{ Name = 'yt_dlp_ejs-0.8.0-py3-none-any.whl'; Urls = (Get-DownloadUrls $lock.ejs.wheel.url $lock.ejs.wheel.fallbackUrls); Hash = $lock.ejs.wheel.sha256 },
     [pscustomobject]@{ Name = 'quickjs-2026-06-04.tar.xz'; Urls = (Get-DownloadUrls $lock.quickjs.source.url $lock.quickjs.source.fallbackUrls); Hash = $lock.quickjs.source.sha256 },
@@ -124,7 +126,7 @@ Assert-Download ($zlibLicense -match 'Copyright notice:' -and
 
 # The signed, hash-locked yt-dlp manifest must agree with the selected binaries.
 $manifest = Get-Content -LiteralPath (Join-Path $downloadDir 'SHA2-256SUMS') -Raw
-foreach ($name in @('yt-dlp.tar.gz', 'yt-dlp.exe', 'yt-dlp_linux', 'yt-dlp_macos')) {
+foreach ($name in @('yt-dlp.tar.gz', 'yt-dlp.exe', 'yt-dlp_linux', 'yt-dlp_macos', 'yt-dlp_win.zip', 'yt-dlp_linux.zip')) {
     $pattern = '(?m)^([a-fA-F0-9]{64})\s+\*?' + [regex]::Escape($name) + '\s*$'
     $entry = [regex]::Matches($manifest, $pattern)
     Assert-Download ($entry.Count -eq 1) "expected one published SHA-256 for $name"

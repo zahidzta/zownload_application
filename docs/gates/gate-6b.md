@@ -114,22 +114,24 @@ Each task uses its own `task-<id>` branch, work commit, separate `docs/STATE.md`
 - Acceptance: V5 passes; `app-v0.0.5` is a GitHub Prerelease with exact 10/10 assets passing `verify-release.py`, `compliance-v0.0.5` contains matching `SHA256SUMS.txt` and source bundle, and `windows-install-review.yml` passes.
 - Exact verification command: `powershell -NoProfile -File scripts/gate-6b/verify.ps1 -Case rehearsal`.
 
-### 6B-07 — Manual per-artifact install/update matrix and keystore readability drill
+### 6B-07 — Manual per-artifact install/update matrix and keystore readability drill — ACCEPTED 2026-12-02
 
 - Goal: execute and document the manual install, download, shutdown, and controlled update checks (`PROJECT.md:637-642`, `AC-20..29`) across Windows NSIS `.exe` and WiX `.msi`, Linux `.AppImage` and `.deb`, and physical Android `OnePlus BE2011`, plus complete and record the off-machine encrypted keystore backup and `keytool` readability drill (`docs/toolchain.md`).
 - Files to touch: `docs/gates/evidence/6b/6b-07-install-update-matrix.md`.
 - Read: `PROJECT.md:289-314,637-645,673-693`; `docs/toolchain.md`; `docs/gates/evidence/6b/6b-06-rehearsal-release.md`.
 - Dependencies: `6B-06` and owner manual verification on Windows, Linux, and Android `OnePlus BE2011`.
 - Acceptance: V6 passes; every v1 artifact (Windows NSIS/MSI, Linux AppImage/deb, Android arm64 APK) and the `keytool` backup drill are verified with zero open P0/P1 regressions.
+- Result: Owner completed manual verification across all three v1 artifact sets and the off-machine `keytool` readability drill on 2026-12-02; V6 passed ([6b-07-install-update-matrix.md](evidence/6b/6b-07-install-update-matrix.md)).
 - Exact verification command: `powershell -NoProfile -File scripts/gate-6b/verify.ps1 -Case install-matrix`.
 
-### 6B-08 — `AC-01`–`AC-36` traceability and Gate 6B checkpoint for v1 approval
+### 6B-08 — `AC-01`–`AC-36` traceability and Gate 6B checkpoint for v1 approval — ACCEPTED 2026-12-02
 
 - Goal: compile complete `AC-01`–`AC-36` traceability (marking macOS-only portions deferred post-v1), confirm closure of pre-public checklist items (or list any owner-held legal sign-off), archive Gate 6B task entries in `docs/gates/evidence/6b/tasks.md`, and prepare `docs/gates/evidence/6b/checkpoint.md` for explicit owner acceptance and `v1.0.0` go/no-go approval.
 - Files to touch: `docs/gates/gate-6b.md`, `docs/gates/evidence/6b/checkpoint.md`, `docs/gates/evidence/6b/tasks.md`, `docs/STATE.md`.
 - Read: `PROJECT.md:646-745,800`; `docs/gates/evidence/6b/*.md`; `docs/STATE.md`.
 - Dependencies: `6B-02` through `6B-07`.
 - Acceptance: V7 passes; all `AC-01`–`AC-36` rows map to verified evidence, every Gate 6B link resolves, `docs/STATE.md` stays at or below 70 lines, and work stops for explicit owner acceptance before creating `v1.0.0`.
+- Result: Gate 6B and Gate OPT accepted by the owner on 2026-12-02 (Option A) with legal/MS runtime sign-off and `1.0.0` version bump authorized; V7 passed ([checkpoint.md](evidence/6b/checkpoint.md)).
 - Exact verification command: `powershell -NoProfile -File scripts/gate-6b/verify.ps1 -Case checkpoint`.
 
 ## Delivery

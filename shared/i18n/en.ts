@@ -88,6 +88,7 @@ export const en = {
     empty: 'No download errors',
     untitled: 'Download',
     dismissFor: 'Dismiss error for {title}',
+    completedTitle: 'Download complete',
   },
   activity: {
     syncError: 'Could not load download activity. Try again.',

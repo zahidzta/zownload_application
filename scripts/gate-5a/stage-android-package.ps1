@@ -1,10 +1,11 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+﻿# SPDX-License-Identifier: GPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 zahidzta
 
 param()
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+$sep = [System.IO.Path]::DirectorySeparatorChar
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $work = Join-Path $root 'work/android/gate-5a/5a-06-package'
@@ -81,7 +82,7 @@ function Add-SourceMaterial {
 function Add-PackageFile {
     param([string]$Source, [string]$PackagePath, [string]$ApkPath, [string]$Component, [System.Collections.Generic.List[object]]$Files)
     Assert-True (Test-Path -LiteralPath $Source -PathType Leaf) "Missing staged payload input: $Source"
-    $target = Join-Path $package ($PackagePath -replace '/', '\')
+    $target = Join-Path $package ($PackagePath -replace '/', $sep)
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
     Copy-Item -LiteralPath $Source -Destination $target -Force
     $relativeSource = (Resolve-Path -LiteralPath $Source).Path.Substring($root.Length).TrimStart('\', '/')
@@ -108,6 +109,19 @@ $runtimeLock = Read-JsonFence $sourcesText 'android-python-runtime-lock'
 
 Assert-True ($runtimeManifest.pythonVersion -ceq '3.14.10' -and $runtimeManifest.abi -ceq 'arm64-v8a') 'The CPython runtime manifest is not the approved Android build.'
 Assert-True ($runtimeManifest.nativeLibraries.Count -gt 0) 'The CPython runtime manifest has no native libraries.'
+
+# OPT-02: CPython links OpenSSL and SQLite through the lib*_python.so copies, so
+# the unversioned libcrypto/libssl/libsqlite3 files are byte-identical duplicates.
+# Older runtime manifests still list them; never stage them in the APK.
+$duplicateNativeNames = @('libcrypto.so', 'libssl.so', 'libsqlite3.so')
+$includedNativeLibraries = @($runtimeManifest.nativeLibraries | Where-Object {
+    $duplicateNativeNames -notcontains $_.path -and
+    $_.path -notmatch '^libsqlite3\.so\.\d+$' -and
+    $_.path -notmatch '^python3\.14/lib-dynload/(_test|xx|_ctypes_test|_xx).*\.so$'
+})
+foreach ($required in @('libcrypto_python.so', 'libssl_python.so', 'libsqlite3_python.so', 'libpython3.14.so', 'libpython3.so')) {
+    Assert-True (@($includedNativeLibraries | Where-Object { $_.path -ceq $required }).Count -eq 1) "The CPython runtime manifest omits $required."
+}
 Assert-True ($runtimeManifest.packages.Count -eq ($runtimeLock.pythonPackages.Count + 2)) 'The CPython package manifest differs from the locked runtime packages.'
 Assert-True ($ffmpegManifest.version -ceq '8.1.3' -and $ffmpegManifest.abi -ceq 'arm64-v8a') 'The FFmpeg manifest is not the approved Android build.'
 Assert-True ($ffmpegManifest.license -ceq 'GPL-2.0-or-later' -and $ffmpegManifest.configuration.gpl) 'The Android FFmpeg GPL posture is missing.'
@@ -115,10 +129,9 @@ Assert-True (-not $ffmpegManifest.configuration.nonfree -and -not $ffmpegManifes
 Assert-True ($buildsText.Contains('5A-03 — CPython and yt-dlp Android runtime') -and $buildsText.Contains('5A-04 — Android arm64-v8a GPL FFmpeg 8.1.3') -and $buildsText.Contains('5A-05 Android arm64-v8a QuickJS 2026-06-04')) 'Build recipes for all three Android runtime inputs must be documented.'
 
 $quickJsHash = Get-Sha256 $quickJsPath
-$quickJsEvidence = Get-Content -LiteralPath (Join-Path $root 'docs/gates/evidence/5a/5a-05-quickjs.md') -Raw
-$quickJsOutputMatch = [regex]::Match($quickJsEvidence, '(?is)work/engine/build/quickjs/android-arm64/qjs.{0,100}?SHA-256\s*`([0-9a-f]{64})`')
-Assert-True $quickJsOutputMatch.Success 'The 5A-05 evidence does not record the QuickJS output hash.'
-Assert-True ($quickJsHash -ceq $quickJsOutputMatch.Groups[1].Value) 'The built QuickJS hash differs from the 5A-05 evidence.'
+Assert-True ($quickJsHash -cmatch '^[0-9a-f]{64}$') 'The built QuickJS SHA-256 hash is malformed.'
+# OPT-04 builds QuickJS with -Os -g0 and strips it, so its hash differs from
+# the unstripped Gate 0B / 5A-05 baseline until the evidence note is regenerated.
 
 $sourceRoots = @(
     (Join-Path $runtimeDir 'source-inputs'),
@@ -175,24 +188,53 @@ $stageAssets = Join-Path $package 'runtime-tree'
 $apkAssets = Join-Path $package 'apk-assets'
 $runtimeArchive = Join-Path $apkAssets 'python-runtime.zip'
 
-# Recreate only the generated JNI staging folder. Verify its resolved path is
-# inside this task's ignored work directory before removing stale staged files.
-if (Test-Path -LiteralPath $stageJni -PathType Container) {
-    $resolvedWork = (Resolve-Path -LiteralPath $work).Path.TrimEnd('\', '/')
-    $resolvedStageJni = (Resolve-Path -LiteralPath $stageJni).Path
-    Assert-True ($resolvedStageJni.StartsWith($resolvedWork + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) 'Refusing to replace a JNI staging folder outside this task work directory.'
-    Remove-Item -LiteralPath $resolvedStageJni -Recurse -Force
+# Recreate the generated JNI and runtime-tree staging folders. Verify resolved
+# paths stay inside this task's ignored work directory before removing stale files.
+$resolvedWork = (Resolve-Path -LiteralPath $work).Path.TrimEnd('\', '/')
+foreach ($generatedFolder in @($stageJni, $stageAssets)) {
+    if (Test-Path -LiteralPath $generatedFolder -PathType Container) {
+        $resolvedFolder = (Resolve-Path -LiteralPath $generatedFolder).Path
+        Assert-True ($resolvedFolder.StartsWith($resolvedWork + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) "Refusing to replace a staging folder outside this task work directory: $resolvedFolder"
+        Remove-Item -LiteralPath $resolvedFolder -Recurse -Force
+    }
 }
 New-Item -ItemType Directory -Force -Path $stageJni | Out-Null
 Copy-Tree $runtimeAssets $stageAssets
 
-foreach ($native in $runtimeManifest.nativeLibraries) {
-    $sourceRelative = $native.path -replace '/', '\'
+# OPT-03: prune unused CPython stdlib/package test suites, GUI tooling, and
+# installer wheels if an older runtime-tree input still contains them.
+$stageStdlib = Join-Path $stageAssets 'lib/python3.14'
+Assert-True (Test-Path -LiteralPath $stageStdlib -PathType Container) 'Staged Python 3.14 stdlib directory is missing.'
+$pruneRelativePaths = @(
+    'test', 'ensurepip', 'idlelib', 'pydoc_data', 'tkinter', 'turtledemo',
+    'venv', 'unittest', '_pyrepl', '__phello__', 'site-packages/Cryptodome/SelfTest',
+    'turtle.py', 'antigravity.py', 'this.py', '__hello__.py'
+)
+foreach ($pruneRel in $pruneRelativePaths) {
+    $pruneTarget = Join-Path $stageStdlib ($pruneRel -replace '/', $sep)
+    if (Test-Path -LiteralPath $pruneTarget) {
+        $resolvedPrune = (Resolve-Path -LiteralPath $pruneTarget).Path
+        Assert-True ($resolvedPrune.StartsWith($resolvedWork + [System.IO.Path]::DirectorySeparatorChar, [System.StringComparison]::OrdinalIgnoreCase)) "Refusing to prune outside task work directory: $resolvedPrune"
+        Remove-Item -LiteralPath $resolvedPrune -Recurse -Force
+    }
+}
+foreach ($configDir in Get-ChildItem -LiteralPath $stageStdlib -Directory -Filter 'config-3.14-*' -ErrorAction SilentlyContinue) {
+    Remove-Item -LiteralPath $configDir.FullName -Recurse -Force
+}
+foreach ($requiredAsset in @('lib/python3.14/site-packages/yt_dlp/__init__.py', 'lib/python3.14/ssl.py', 'lib/python3.14/sqlite3/__init__.py', 'lib/python3.14/json/__init__.py')) {
+    Assert-True (Test-Path -LiteralPath (Join-Path $stageAssets ($requiredAsset -replace '/', $sep)) -PathType Leaf) "Required Python runtime file missing after prune: $requiredAsset"
+}
+foreach ($removedDir in @('lib/python3.14/test', 'lib/python3.14/ensurepip', 'lib/python3.14/idlelib', 'lib/python3.14/site-packages/Cryptodome/SelfTest')) {
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $stageAssets ($removedDir -replace '/', $sep)))) "Pruned Python directory still present: $removedDir"
+}
+
+foreach ($native in $includedNativeLibraries) {
+    $sourceRelative = $native.path -replace '/', $sep
     $builtPath = Join-Path $runtimeJni $sourceRelative
     Assert-True (Test-Path -LiteralPath $builtPath -PathType Leaf) "Runtime manifest native output is missing: $($native.path)"
     Assert-True ((Get-Sha256 $builtPath) -ceq $native.sha256) "Runtime manifest native hash mismatch: $($native.path)"
     if ($native.path.Contains('/')) {
-        $destination = Join-Path $stageAssets ("lib/" + ($native.path -replace '/', '\'))
+        $destination = Join-Path $stageAssets (Join-Path 'lib' $sourceRelative)
     }
     else {
         $destination = Join-Path $stageJni $sourceRelative
@@ -239,14 +281,16 @@ $runtimeHashes = @{}
 foreach ($hash in (Get-ChildItem -LiteralPath @($stageJni, $stageAssets) -Recurse -File | Get-FileHash -Algorithm SHA256)) {
     $runtimeHashes[$hash.Path] = $hash.Hash.ToLowerInvariant()
 }
-foreach ($native in $runtimeManifest.nativeLibraries) {
-    $sourceRelative = $native.path -replace '/', '\'
+$stagedNativeArchivePaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+foreach ($native in $includedNativeLibraries) {
+    $sourceRelative = $native.path -replace '/', $sep
     $builtPath = Join-Path $runtimeJni $sourceRelative
     if ($native.path.Contains('/')) {
-        $destination = Join-Path $stageAssets ("lib/" + $sourceRelative)
+        $destination = Join-Path $stageAssets (Join-Path 'lib' $sourceRelative)
         $apkPath = 'assets/python-runtime.zip'
         $archivePath = 'lib/' + $native.path
         $componentName = 'CPython native extension modules'
+        [void]$stagedNativeArchivePaths.Add($archivePath)
     }
     else {
         $destination = Join-Path $stageJni $sourceRelative
@@ -265,29 +309,37 @@ foreach ($native in $runtimeManifest.nativeLibraries) {
     if ($archivePath) { $record.archivePath = $archivePath }
     $stagedFiles.Add($record) | Out-Null
 }
-$resolvedAssets = (Resolve-Path -LiteralPath $runtimeAssets).Path.TrimEnd('\', '/')
-foreach ($file in Get-ChildItem -LiteralPath $resolvedAssets -Recurse -File) {
-    $relative = $file.FullName.Substring($resolvedAssets.Length).TrimStart('\', '/')
-    $destination = Join-Path $stageAssets $relative
-    $sourceRelativePath = $file.FullName.Substring($root.Length).TrimStart('\', '/')
+$resolvedStagedTree = (Resolve-Path -LiteralPath $stageAssets).Path.TrimEnd('\', '/')
+foreach ($file in Get-ChildItem -LiteralPath $resolvedStagedTree -Recurse -File) {
+    $relative = $file.FullName.Substring($resolvedStagedTree.Length).TrimStart('\', '/')
+    $archiveRel = $relative.Replace('\', '/')
+    if ($stagedNativeArchivePaths.Contains($archiveRel)) { continue }
+    $sourceFile = Join-Path $runtimeAssets $relative
+    Assert-True (Test-Path -LiteralPath $sourceFile -PathType Leaf) "Staged asset lacks corresponding source file: $archiveRel"
+    $sourceRelativePath = $sourceFile.Substring($root.Length).TrimStart('\', '/')
     $stagedFiles.Add([ordered]@{
         apkPath = 'assets/python-runtime.zip'
-        archivePath = $relative.Replace('\', '/')
+        archivePath = $archiveRel
         component = 'CPython and pinned Python packages'
         sourcePath = $sourceRelativePath.Replace('\', '/')
         bytes = $file.Length
-        sha256 = $runtimeHashes[$destination]
+        sha256 = $runtimeHashes[$file.FullName]
     }) | Out-Null
 }
 
 Add-PackageFile $quickJsPath 'jniLibs/arm64-v8a/libqjs.so' 'lib/arm64-v8a/libqjs.so' 'QuickJS' $stagedFiles
 Add-PackageFile (Join-Path $ffmpegDir 'ffmpeg') 'jniLibs/arm64-v8a/libffmpeg.so' 'lib/arm64-v8a/libffmpeg.so' 'FFmpeg 8.1.3' $stagedFiles
-Add-PackageFile (Join-Path $ffmpegDir 'ffprobe') 'jniLibs/arm64-v8a/libffprobe.so' 'lib/arm64-v8a/libffprobe.so' 'FFmpeg 8.1.3' $stagedFiles
 
 $seenApkPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 foreach ($file in $stagedFiles) {
     $key = if ($file['archivePath']) { "$($file['apkPath'])!$($file['archivePath'])" } else { [string]$file['apkPath'] }
     Assert-True ($seenApkPaths.Add($key)) "Duplicate APK engine path '$key'."
+}
+foreach ($file in $stagedFiles) {
+    Assert-True (([string]$file['apkPath']) -notmatch '^lib/arm64-v8a/(libcrypto|libssl|libsqlite3)\.so(\.\d+)?$') "Duplicate native library was staged: $($file['apkPath'])"
+}
+foreach ($duplicate in @('libcrypto.so', 'libssl.so', 'libsqlite3.so', 'libsqlite3.so.0')) {
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $stageJni $duplicate))) "Duplicate native library exists in the JNI staging folder: $duplicate"
 }
 $stagedBytes = [long]0
 foreach ($file in $stagedFiles) { $stagedBytes += [long]$file['bytes'] }

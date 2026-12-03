@@ -33,7 +33,7 @@ export const InputCard = memo(function InputCard({ locale, flowStore }: InputCar
   return (
     <Card
       title={t(locale, 'input.title')}
-      className="min-h-[16.25rem] rounded-card border border-border bg-card p-6 lg:min-h-[21.3125rem] lg:p-card"
+      className="min-h-[16.25rem] rounded-card border border-border bg-card p-6 lg:min-h-[15.5rem] lg:p-card"
       headingClassName="sr-only"
     >
       <form noValidate aria-busy={analyzing || undefined} onSubmit={(event) => { event.preventDefault(); void analyze() }}>
@@ -55,7 +55,7 @@ export const InputCard = memo(function InputCard({ locale, flowStore }: InputCar
             placeholder={t(locale, 'input.urlPlaceholder')}
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? errorId : undefined}
-            className="block min-h-11 w-full min-w-0 rounded-control border border-border bg-field px-4 pr-12 text-body text-text-strong placeholder:text-text-muted lg:min-h-14 lg:px-5 lg:pr-14"
+            className="block min-h-11 w-full min-w-0 rounded-control border border-border bg-field px-4 pr-12 text-body text-text-strong placeholder:text-text-muted"
           />
           {url.length > 0 && (
             <button
@@ -85,7 +85,7 @@ export const InputCard = memo(function InputCard({ locale, flowStore }: InputCar
           </p>
         )}
 
-        <fieldset className="mt-5 min-w-0 border-0 p-0 lg:mt-6">
+        <fieldset className="mt-5 min-w-0 border-0 p-0 lg:mt-4">
           <legend className="mb-2 text-small uppercase text-text lg:text-body">
             {t(locale, 'input.formatLabel')}
           </legend>
@@ -93,7 +93,7 @@ export const InputCard = memo(function InputCard({ locale, flowStore }: InputCar
             {(['mp3', 'mp4'] as const satisfies readonly Format[]).map((choice) => (
               <label
                 key={choice}
-                className="flex min-h-11 cursor-pointer items-center justify-center rounded-control border border-border text-center text-small font-medium text-text has-checked:border-selection-border has-checked:bg-selection has-checked:text-accent-text has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus lg:min-h-12 lg:text-body"
+                className="flex min-h-11 cursor-pointer items-center justify-center rounded-control border border-border text-center text-small font-medium text-text has-checked:border-selection-border has-checked:bg-selection has-checked:text-accent-text has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus lg:text-body"
               >
                 <input
                   className="sr-only"
@@ -112,7 +112,7 @@ export const InputCard = memo(function InputCard({ locale, flowStore }: InputCar
         <button
           type="submit"
           disabled={analyzing}
-          className="mt-5 flex min-h-11 w-full items-center justify-center gap-2 rounded-control bg-primary px-4 text-body font-semibold text-white disabled:cursor-wait disabled:bg-primary-disabled disabled:text-primary-disabled-text lg:mt-6 lg:min-h-14"
+          className="mt-5 flex min-h-11 w-full items-center justify-center gap-2 rounded-control bg-primary px-4 text-body font-semibold text-white disabled:cursor-wait disabled:bg-primary-disabled disabled:text-primary-disabled-text lg:mt-4"
         >
           {analyzing && <span aria-hidden="true" className="size-5 animate-spin rounded-full border-[3px] border-primary-disabled-text/40 border-t-primary-disabled-text" />}
           {t(locale, analyzing ? 'input.analyzing' : 'input.convert')}

@@ -86,3 +86,31 @@ test('a missed resume event clears the pending control when the UI reconnects', 
   expect(flow.getState().queueActionId).toBeNull()
   reconnect()
 })
+
+test('analyzing queue item renders circular spinner beside status text only while analyzing', () => {
+  const analyzingItem: QueueItem = {
+    id: 'analyzing-1',
+    request: { url: analysisUrls.playlist, format: 'mp4', quality: { type: 'max' }, isPlaylist: true },
+    title: 'Analyzing Playlist',
+    thumbnail: null,
+    status: 'analyzing',
+    progress: { kind: 'playlist', done: 0, failed: 0, total: 0, currentTitle: null, currentPercent: 0 },
+    error: null,
+  }
+  const view = render(<QueueCard locale="en" items={[analyzingItem]} onPause={() => {}} onCancel={() => {}} />)
+  const enStatus = screen.getByText('Analyzing')
+  const enSpinner = enStatus.querySelector('[data-analyzing-spinner="true"]')
+  expect(enSpinner).not.toBeNull()
+  expect(enSpinner?.getAttribute('aria-hidden')).toBe('true')
+  expect(enSpinner?.className).toContain('animate-spin')
+
+  view.rerender(<QueueCard locale="es" items={[analyzingItem]} onPause={() => {}} onCancel={() => {}} />)
+  const esStatus = screen.getByText('Analizando')
+  expect(esStatus.querySelector('[data-analyzing-spinner="true"]')).not.toBeNull()
+
+  view.rerender(<QueueCard locale="es" items={[{ ...analyzingItem, status: 'downloading' }]} onPause={() => {}} onCancel={() => {}} />)
+  expect(screen.getByText('Descargando').querySelector('[data-analyzing-spinner="true"]')).toBeNull()
+
+  view.rerender(<QueueCard locale="en" items={[{ ...analyzingItem, status: 'paused' }]} onResume={() => {}} onCancel={() => {}} />)
+  expect(screen.getByText('Paused').querySelector('[data-analyzing-spinner="true"]')).toBeNull()
+})

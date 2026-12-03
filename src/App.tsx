@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 zahidzta
 
 import { AppShellView } from './components/AppShell'
+import { CompletedDownloadToast } from './components/CompletedDownloadToast'
 import { HeaderView } from './components/Header'
 import { InputCard, type DownloadFlowStore } from './components/InputCard'
 import { NotificationCard } from './components/NotificationCard'
@@ -12,8 +13,6 @@ import type { Locale } from './i18n'
 import { useShellStore } from './state/shell'
 import type { ShellPage } from './state/shell'
 import { createDownloadFlowStore } from './state/downloadFlow'
-import { createSimulatorTransport } from './transport/simulator'
-import { createBrowserMockStorage, createMemoryMockStorage } from './transport/mockStorage'
 import { createRuntimeTransport, usesTauriNativeTransport } from './transport/runtime'
 import { tauriTransport } from './transport/tauri'
 import type { AppTransport } from './transport/types'
@@ -33,28 +32,53 @@ declare global {
   }
 }
 
-function runningMockStorage() {
-  try {
-    return typeof window === 'undefined' ? createMemoryMockStorage() : createBrowserMockStorage(window.localStorage)
-  } catch {
-    return createMemoryMockStorage()
+function createDevPreviewTransport(): AppTransport {
+  let pending: Promise<AppTransport> | null = null
+  const load = (): Promise<AppTransport> => {
+    if (!pending) {
+      pending = Promise.all([
+        import('./transport/simulator'),
+        import('./transport/mockStorage'),
+      ]).then(([{ createSimulatorTransport }, { createBrowserMockStorage, createMemoryMockStorage }]) => {
+        const storage = (() => {
+          try {
+            return typeof window === 'undefined'
+              ? createMemoryMockStorage()
+              : createBrowserMockStorage(window.localStorage)
+          } catch {
+            return createMemoryMockStorage()
+          }
+        })()
+        const simulator = createSimulatorTransport({ storage })
+        // Keep browser preview loading inspectable while native analysis runs in Rust.
+        return {
+          call: async (command, args) => {
+            if (command === 'analyze_url') await new Promise((resolve) => setTimeout(resolve, 900))
+            return simulator.call(command, args)
+          },
+          on: (name, handler) => simulator.on(name, handler),
+        }
+      })
+    }
+    return pending
+  }
+  return {
+    call: (command, args) => load().then((transport) => transport.call(command, args)),
+    on: async (name, handler) => {
+      const transport = await load()
+      return transport.on(name, handler)
+    },
   }
 }
 
 const native = usesTauriNativeTransport(isTauri())
-const simulator = native ? null : createSimulatorTransport({ storage: runningMockStorage() })
-// Keep browser preview loading inspectable while native analysis runs in Rust.
-const previewTransport: AppTransport | null = simulator && {
-  call: async (command, args) => {
-    if (command === 'analyze_url') await new Promise((resolve) => setTimeout(resolve, 900))
-    return simulator.call(command, args)
-  },
-  on: (name, handler) => simulator.on(name, handler),
-}
-const appTransport = createRuntimeTransport({
-  native, nativeTransport: tauriTransport,
-  simulatorTransport: previewTransport,
-})
+const appTransport = import.meta.env.DEV
+  ? createRuntimeTransport({
+      native,
+      nativeTransport: tauriTransport,
+      simulatorTransport: native ? null : createDevPreviewTransport(),
+    })
+  : tauriTransport
 const appFlowStore = createDownloadFlowStore(appTransport)
 
 interface AppViewProps {
@@ -77,7 +101,7 @@ function ConnectedSyncAlerts({ locale, flowStore }: { locale: Locale; flowStore:
   return (
     <>
       {syncError && (
-        <div className="mx-auto w-full max-w-[86.25rem] px-shell-inline pt-card xl:px-0">
+        <div className="mx-auto w-full max-w-[75rem] px-shell-inline pt-card xl:px-0">
           <div role="alert" className="rounded-control border border-red-400 bg-card p-4 text-small text-red-400">
             {t(locale, 'activity.syncError')}
             <button type="button" className="ml-3 min-h-11 underline" onClick={() => { void flowStore.getState().retryActivity() }}>
@@ -87,7 +111,7 @@ function ConnectedSyncAlerts({ locale, flowStore }: { locale: Locale; flowStore:
         </div>
       )}
       {actionError && (
-        <div className="mx-auto w-full max-w-[86.25rem] px-shell-inline pt-card xl:px-0">
+        <div className="mx-auto w-full max-w-[75rem] px-shell-inline pt-card xl:px-0">
           <p role="alert" className="rounded-control border border-danger bg-card p-4 text-small text-danger">
             {t(locale, 'activity.actionError')}
           </p>
@@ -116,6 +140,11 @@ function ConnectedNotificationCard({ locale, flowStore }: { locale: Locale; flow
     <NotificationCard locale={locale} notifications={notifications} busyId={notificationActionId}
       onDismiss={onDismiss} />
   )
+}
+
+function ConnectedCompletedToast({ locale, flowStore }: { locale: Locale; flowStore: DownloadFlowStore }) {
+  const notice = useStore(flowStore, (state) => state.completedNotice)
+  return <CompletedDownloadToast locale={locale} notice={notice} />
 }
 
 export function AppView({ locale, page, onBack, onGoHome, onToggleLocale, onOpenSettings, flowStore = appFlowStore,
@@ -244,6 +273,7 @@ export function AppView({ locale, page, onBack, onGoHome, onToggleLocale, onOpen
       {page === 'settings' && <SettingsShell locale={locale} onBack={onBack} flowStore={flowStore}
         onChangeLanguage={(language) => { if (language !== locale) onToggleLocale() }}
         isAndroid={isAndroid} pickFolder={pickFolder} openExternalUrl={openExternalUrl} />}
+      <ConnectedCompletedToast locale={locale} flowStore={flowStore} />
       <ConnectedNotificationCard locale={locale} flowStore={flowStore} />
     </>
   )

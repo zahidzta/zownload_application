@@ -411,6 +411,60 @@ fi
 find "$android_package/assets/python-runtime" \( -name '*.so' -o -name '*.so.*' \) -delete
 find "$android_package/assets/python-runtime" -type d -name __pycache__ -prune -exec rm -rf -- {} +
 
+# OPT-03: prune stdlib/package test suites, GUI/interactive tooling, and installer
+# wheels that the embedded Android yt-dlp runner never imports.
+stdlib_root="$android_package/assets/python-runtime/lib/python3.14"
+for prune_rel in \
+    test \
+    ensurepip \
+    idlelib \
+    pydoc_data \
+    tkinter \
+    turtledemo \
+    venv \
+    unittest \
+    _pyrepl \
+    __phello__ \
+    site-packages/Cryptodome/SelfTest \
+    turtle.py \
+    antigravity.py \
+    this.py \
+    __hello__.py
+do
+    rm -rf -- "$stdlib_root/$prune_rel"
+done
+for config_dir in "$stdlib_root"/config-3.14-*; do
+    [[ -e "$config_dir" ]] && rm -rf -- "$config_dir"
+done
+
+for required_path in \
+    "$stdlib_root/site-packages/yt_dlp/__init__.py" \
+    "$stdlib_root/site-packages/yt_dlp_ejs/__init__.py" \
+    "$stdlib_root/site-packages/Cryptodome/__init__.py" \
+    "$stdlib_root/site-packages/mutagen/__init__.py" \
+    "$stdlib_root/ssl.py" \
+    "$stdlib_root/sqlite3/__init__.py" \
+    "$stdlib_root/json/__init__.py"
+do
+    [[ -f "$required_path" ]] || { echo "Missing required runtime file after prune: $required_path" >&2; exit 1; }
+done
+PYTHONPATH="$stdlib_root/site-packages" "$build_python" -c "import yt_dlp, yt_dlp_ejs, Cryptodome, mutagen, ssl, sqlite3, json; print('Allowlist import check passed:', yt_dlp.version.__version__)" >> "$build_log" 2>&1
+
+# CPython links OpenSSL and SQLite through the *_python.so copies. The unversioned
+# libcrypto/libssl/libsqlite3 names are byte-identical duplicates (OPT-02), and
+# _test*/xx* lib-dynload modules are CPython test-suite only (OPT-03).
+# The DT_NEEDED check below fails if any remaining library still needs an excluded name.
+duplicate_library_filter=(
+    ! -name 'libcrypto.so'
+    ! -name 'libssl.so'
+    ! -name 'libsqlite3.so'
+    ! -name 'libsqlite3.so.*'
+    ! -path '*/lib-dynload/_test*.so'
+    ! -path '*/lib-dynload/xx*.so'
+    ! -path '*/lib-dynload/_ctypes_test*.so'
+    ! -path '*/lib-dynload/_xx*.so'
+)
+
 while IFS= read -r -d '' native_file; do
     relative_path="$(python3 - "$native_file" "$packaged_prefix/lib" <<'PY'
 import os
@@ -419,7 +473,7 @@ print(os.path.relpath(sys.argv[1], sys.argv[2]))
 PY
 )"
     install -D -m 755 "$native_file" "$android_package/jniLibs/$abi/$relative_path"
-done < <(find "$packaged_prefix/lib" \( -type f -o -type l \) \( -name '*.so' -o -name '*.so.*' \) -print0)
+done < <(find "$packaged_prefix/lib" -type f \( -name '*.so' -o -name '*.so.*' \) "${duplicate_library_filter[@]}" -print0)
 
 readelf="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
 [[ -x "$readelf" ]] || { echo 'Pinned NDK llvm-readelf is missing.' >&2; exit 1; }
@@ -428,7 +482,7 @@ native_libraries="$task_work_root/native-libraries.tsv"
 declare -A available_libraries=()
 while IFS= read -r -d '' native_file; do
     available_libraries["$(basename "$native_file")"]=1
-done < <(find "$packaged_prefix/lib" \( -type f -o -type l \) \( -name '*.so' -o -name '*.so.*' \) -print0)
+done < <(find "$packaged_prefix/lib" -type f \( -name '*.so' -o -name '*.so.*' \) "${duplicate_library_filter[@]}" -print0)
 
 system_libraries='libandroid.so libc.so libdl.so liblog.so libm.so libz.so libatomic.so libc++_shared.so libjnigraphics.so'
 while IFS= read -r -d '' native_file; do
@@ -450,7 +504,7 @@ PY
 )"
     native_sha="$(sha256sum "$native_file" | awk '{print $1}')"
     printf '%s\t%s\t%s\n' "$relative_path" "$native_sha" "$(tr '\n' ' ' <<< "$needed" | sed 's/[[:space:]]*$//')" >> "$native_libraries"
-done < <(find "$packaged_prefix/lib" -type f \( -name '*.so' -o -name '*.so.*' \) -print0)
+done < <(find "$packaged_prefix/lib" -type f \( -name '*.so' -o -name '*.so.*' \) "${duplicate_library_filter[@]}" -print0)
 
 python3 - "$lock_file" "$package_archive" "$packaged_prefix" "$native_libraries" "$native_output_hashes" "$task_work_root/runtime-manifest.json" "$task_work_root" <<'PY'
 import hashlib

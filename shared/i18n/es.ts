@@ -80,6 +80,7 @@ export const es = {
     empty: 'No hay errores de descarga',
     untitled: 'Descarga',
     dismissFor: 'Descartar error de {title}',
+    completedTitle: 'Descarga completada',
   },
   activity: {
     syncError: 'No se pudo cargar la actividad de descargas. Inténtalo de nuevo.',

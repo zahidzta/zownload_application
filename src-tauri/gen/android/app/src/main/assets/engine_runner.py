@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import pathlib
@@ -21,6 +22,52 @@ import urllib.request
 _YT_WEBP_RE = re.compile(r"^https?://i\.ytimg\.com/vi_webp/([^/]+)/([^/?#]+)\.webp(?:\?.*)?$")
 _BITRATE_RE = re.compile(r"Audio:\s*mp3\b.*?(\d+(?:\.\d+)?)\s*kb/s")
 _MAX_COVER_BYTES = 10 * 1024 * 1024
+_IMPORT_LOCK = threading.Lock()
+_IMPORT_STATE: tuple[str, str] | None = None
+_INFO_CACHE_LOCK = threading.Lock()
+_INFO_CACHE: dict[str, tuple[float, str]] = {}
+_INFO_CACHE_TTL_SEC = 480.0
+_INFO_CACHE_MAX_ENTRIES = 8
+
+
+def _remember_info(url: str, downloader: object, info: dict[str, object]) -> None:
+    try:
+        sanitized = downloader.sanitize_info(info) if hasattr(downloader, "sanitize_info") else info  # type: ignore[attr-defined]
+        serialized = json.dumps(sanitized, ensure_ascii=True)
+    except Exception:
+        return
+    now = time.monotonic()
+    with _INFO_CACHE_LOCK:
+        expired = [k for k, (ts, _) in _INFO_CACHE.items() if now - ts >= _INFO_CACHE_TTL_SEC]
+        for key in expired:
+            _INFO_CACHE.pop(key, None)
+        _INFO_CACHE.pop(url, None)
+        while len(_INFO_CACHE) >= _INFO_CACHE_MAX_ENTRIES:
+            oldest = next(iter(_INFO_CACHE))
+            _INFO_CACHE.pop(oldest, None)
+        _INFO_CACHE[url] = (now, serialized)
+
+
+def _take_cached_info(url: str) -> dict[str, object] | None:
+    now = time.monotonic()
+    with _INFO_CACHE_LOCK:
+        expired = [k for k, (ts, _) in _INFO_CACHE.items() if now - ts >= _INFO_CACHE_TTL_SEC]
+        for key in expired:
+            _INFO_CACHE.pop(key, None)
+        entry = _INFO_CACHE.get(url)
+        if entry is None:
+            return None
+        serialized = entry[1]
+    try:
+        parsed = json.loads(serialized)
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+
+
+def _invalidate_cached_info(url: str) -> None:
+    with _INFO_CACHE_LOCK:
+        _INFO_CACHE.pop(url, None)
 
 
 def write_json(path: str, value: object) -> None:
@@ -207,14 +254,33 @@ def fetch_cover_image(info: dict[str, object], work_dir: pathlib.Path) -> pathli
 
 
 def prepare_imports(request: dict[str, object]) -> None:
-    home = pathlib.Path(str(request["pythonHome"]))
-    package_dirs = sorted(home.glob("lib/python*/site-packages"))
-    if not package_dirs:
-        raise RuntimeError("The embedded Python package directory is missing")
-    sys.path.insert(0, str(package_dirs[0]))
+    global _IMPORT_STATE
+    home_str = str(request["pythonHome"])
     overlay = str(request.get("ytDlpOverlay") or "")
-    if overlay and os.path.isfile(overlay):
-        sys.path.insert(0, overlay)
+    if overlay and not os.path.isfile(overlay):
+        overlay = ""
+    desired = (home_str, overlay)
+    with _IMPORT_LOCK:
+        if _IMPORT_STATE == desired:
+            return
+        previous = _IMPORT_STATE
+        home = pathlib.Path(home_str)
+        package_dirs = sorted(home.glob("lib/python*/site-packages"))
+        if not package_dirs:
+            raise RuntimeError("The embedded Python package directory is missing")
+        site_dir = str(package_dirs[0])
+        if site_dir not in sys.path:
+            sys.path.insert(0, site_dir)
+        if previous is not None and previous[1] and previous[1] != overlay:
+            while previous[1] in sys.path:
+                sys.path.remove(previous[1])
+            for name in [key for key in list(sys.modules) if key == "yt_dlp" or key.startswith("yt_dlp.")]:
+                sys.modules.pop(name, None)
+        if overlay:
+            if overlay in sys.path:
+                sys.path.remove(overlay)
+            sys.path.insert(0, overlay)
+        _IMPORT_STATE = desired
 
 
 def engine_options(request: dict[str, object]) -> dict[str, object]:
@@ -228,6 +294,10 @@ def engine_options(request: dict[str, object]) -> dict[str, object]:
         "ffmpeg_location": str(request["ffmpegPath"]),
         "js_runtimes": {"quickjs": {"path": str(request["quickJsPath"])}},
     }
+    cache_dir = nonempty_str(request.get("cacheDir"))
+    if cache_dir:
+        os.makedirs(cache_dir, exist_ok=True)
+        options["cachedir"] = cache_dir
     return options
 
 
@@ -257,8 +327,20 @@ def direct_child_pids(parent_pid: int) -> list[int]:
     return children
 
 
-def terminate_direct_children(parent_pid: int) -> None:
-    pids = direct_child_pids(parent_pid)
+def _pid_matches_scope(pid: int, scope_token: str | None) -> bool:
+    if not scope_token:
+        return True
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as cmdline_file:
+            raw = cmdline_file.read()
+        text = raw.replace(b"\x00", b" ").decode("utf-8", errors="replace")
+        return scope_token in text
+    except OSError:
+        return False
+
+
+def terminate_direct_children(parent_pid: int, scope_token: str | None = None) -> None:
+    pids = [pid for pid in direct_child_pids(parent_pid) if _pid_matches_scope(pid, scope_token)]
     for pid in pids:
         try:
             os.kill(pid, signal.SIGTERM)
@@ -280,13 +362,19 @@ def terminate_direct_children(parent_pid: int) -> None:
                 pass
 
 
-def watch_cancel(cancel_path: str, stop_event: threading.Event) -> threading.Thread:
+def watch_cancel(
+    cancel_path: str,
+    stop_event: threading.Event,
+    scope_token: str | None = None,
+) -> threading.Thread:
     parent_pid = os.getpid()
+    if scope_token is None:
+        scope_token = str(pathlib.Path(cancel_path).parent)
 
     def _run() -> None:
         while not stop_event.is_set():
             if os.path.exists(cancel_path):
-                terminate_direct_children(parent_pid)
+                terminate_direct_children(parent_pid, scope_token=scope_token)
                 return
             stop_event.wait(0.15)
 
@@ -301,11 +389,20 @@ def analyze(request: dict[str, object], cancel_path: str) -> dict[str, object]:
     url = str(request["url"])
     options = engine_options(request)
     options["extract_flat"] = "in_playlist"
+    options["socket_timeout"] = 15
+    options["retries"] = 0
+    options["extractor_retries"] = 0
     stop_event = threading.Event()
     watcher = watch_cancel(cancel_path, stop_event)
     try:
         with yt_dlp.YoutubeDL(options) as downloader:
             info = downloader.extract_info(url, download=False)
+            if (
+                isinstance(info, dict)
+                and info.get("_type") not in ("playlist", "multi_video")
+                and not isinstance(info.get("entries"), list)
+            ):
+                _remember_info(url, downloader, info)
     finally:
         stop_event.set()
         watcher.join(1.0)
@@ -436,6 +533,33 @@ def build_mp3_ffmpeg_args(
     return args
 
 
+def _run_cancellable_subprocess(
+    args: list[str],
+    cancel_path: str | None,
+) -> subprocess.CompletedProcess[str]:
+    proc = subprocess.Popen(
+        args,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    while True:
+        try:
+            stdout, stderr = proc.communicate(timeout=0.1)
+            return subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
+        except subprocess.TimeoutExpired:
+            if cancel_path and os.path.exists(cancel_path):
+                proc.terminate()
+                try:
+                    proc.wait(timeout=1.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=1.0)
+                raise RuntimeError("Zownload cancellation requested")
+
+
 def run_ffmpeg_mp3(
     ffmpeg_path: str,
     source_path: pathlib.Path,
@@ -445,6 +569,7 @@ def run_ffmpeg_mp3(
     title: str,
     artist: str,
     album: str,
+    cancel_path: str | None = None,
 ) -> None:
     copy_audio = False
     if source_path.suffix.lower() == ".mp3":
@@ -455,26 +580,14 @@ def run_ffmpeg_mp3(
     args = build_mp3_ffmpeg_args(
         ffmpeg_path, source_path, cover_path, ready_path, bitrate, title, artist, album, copy_audio
     )
-    proc = subprocess.run(
-        args,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
+    proc = _run_cancellable_subprocess(args, cancel_path)
     if proc.returncode != 0 and cover_path is not None and cover_path.is_file():
         if ready_path.exists():
             ready_path.unlink()
         retry_args = build_mp3_ffmpeg_args(
             ffmpeg_path, source_path, None, ready_path, bitrate, title, artist, album, copy_audio
         )
-        proc = subprocess.run(
-            retry_args,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
+        proc = _run_cancellable_subprocess(retry_args, cancel_path)
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or f"ffmpeg exited with {proc.returncode}").strip()
         raise RuntimeError(detail[-2000:])
@@ -587,64 +700,85 @@ def download(request: dict[str, object], progress_path: str, cancel_path: str) -
     options["progress_hooks"] = [progress_hook]
     options["postprocessor_hooks"] = [postprocessor_hook]
 
+    url = str(request["url"])
+    cached_info = _take_cached_info(url)
     stop_event = threading.Event()
     watcher = watch_cancel(cancel_path, stop_event)
     try:
-        with yt_dlp.YoutubeDL(options) as downloader:
-            info = downloader.extract_info(str(request["url"]), download=True)
-            if not isinstance(info, dict):
-                raise RuntimeError("yt-dlp completed without returning an output file")
-            source_path = _resolve_downloaded_path(downloader, info)
-            if not source_path.is_file():
-                raise RuntimeError("yt-dlp reported success but the output file is missing")
-
-            clean_title = strip_media_extension(str(info.get("title") or ""))
-            artist = clean_author(info)
-            display_title = format_display_title(artist, clean_title) or clean_title
-            thumbnail = pick_thumbnail(info)
-
-            append_progress(progress_path, {
-                "status": "postProcessing",
-                "percent": 100.0,
-                "downloadedBytes": 0,
-                "totalBytes": 0,
-                "title": display_title,
-            })
-
-            cover_path = fetch_cover_image(info, work_dir)
+        info: object = None
+        source_path: pathlib.Path | None = None
+        if cached_info is not None:
             try:
-                if format_name == "mp3":
-                    ready_path = work_dir / "zownload_ready.mp3"
-                    run_ffmpeg_mp3(
-                        str(request["ffmpegPath"]),
-                        source_path,
-                        cover_path,
-                        ready_path,
-                        bitrate,
-                        clean_title,
-                        artist,
-                        album,
-                    )
-                    if source_path.is_file() and source_path.resolve() != ready_path.resolve():
-                        source_path.unlink()
-                    output = ready_path
-                else:
-                    output = source_path
-                    tag_mp4_best_effort(output, clean_title, artist, album, cover_path)
-            finally:
-                if cover_path is not None and cover_path.is_file():
-                    cover_path.unlink()
+                with yt_dlp.YoutubeDL(options) as downloader:
+                    info = downloader.process_ie_result(cached_info, download=True)
+                    if isinstance(info, dict):
+                        source_path = _resolve_downloaded_path(downloader, info)
+            except BaseException as error:
+                if os.path.exists(cancel_path) or error_code(error, False) in (
+                    "disk_full",
+                    "permission_denied",
+                ):
+                    raise
+                _invalidate_cached_info(url)
+                info = None
+                source_path = None
+        if not isinstance(info, dict):
+            with yt_dlp.YoutubeDL(options) as downloader:
+                info = downloader.extract_info(url, download=True)
+                if not isinstance(info, dict):
+                    raise RuntimeError("yt-dlp completed without returning an output file")
+                source_path = _resolve_downloaded_path(downloader, info)
+        if source_path is None or not source_path.is_file():
+            raise RuntimeError("yt-dlp reported success but the output file is missing")
 
-            if not output.is_file():
-                raise RuntimeError("yt-dlp reported success but the output file is missing")
-            return {
-                "path": str(output),
-                "title": clean_title,
-                "author": artist,
-                "displayTitle": display_title,
-                "thumbnail": thumbnail,
-                "bytes": output.stat().st_size,
-            }
+        clean_title = strip_media_extension(str(info.get("title") or ""))
+        artist = clean_author(info)
+        display_title = format_display_title(artist, clean_title) or clean_title
+        thumbnail = pick_thumbnail(info)
+
+        append_progress(progress_path, {
+            "status": "postProcessing",
+            "percent": 100.0,
+            "downloadedBytes": 0,
+            "totalBytes": 0,
+            "title": display_title,
+        })
+
+        cover_path = fetch_cover_image(info, work_dir)
+        try:
+            if format_name == "mp3":
+                ready_path = work_dir / "zownload_ready.mp3"
+                run_ffmpeg_mp3(
+                    str(request["ffmpegPath"]),
+                    source_path,
+                    cover_path,
+                    ready_path,
+                    bitrate,
+                    clean_title,
+                    artist,
+                    album,
+                    cancel_path=cancel_path,
+                )
+                if source_path.is_file() and source_path.resolve() != ready_path.resolve():
+                    source_path.unlink()
+                output = ready_path
+            else:
+                output = source_path
+                tag_mp4_best_effort(output, clean_title, artist, album, cover_path)
+        finally:
+            if cover_path is not None and cover_path.is_file():
+                cover_path.unlink()
+
+        if not output.is_file():
+            raise RuntimeError("yt-dlp reported success but the output file is missing")
+        return {
+            "path": str(output),
+            "title": clean_title,
+            "author": artist,
+            "displayTitle": display_title,
+            "thumbnail": thumbnail,
+            "bytes": output.stat().st_size,
+        }
     finally:
         stop_event.set()
         watcher.join(1.0)
@@ -671,8 +805,7 @@ def error_code(error: BaseException, cancelled: bool) -> str:
     return "unknown"
 
 
-def main() -> None:
-    request_path, result_path, progress_path, cancel_path = sys.argv[1:5]
+def run_request(request_path: str, result_path: str, progress_path: str, cancel_path: str) -> None:
     request = json.loads(pathlib.Path(request_path).read_text(encoding="utf-8"))
     try:
         prepare_imports(request)
@@ -705,6 +838,25 @@ def main() -> None:
         })
         if not isinstance(error, Exception):
             traceback.print_exc()
+
+
+def invoke_encoded(encoded_args: str) -> None:
+    args = json.loads(base64.b64decode(encoded_args).decode("utf-8"))
+    request_path, result_path, progress_path, cancel_path = (str(item) for item in args[:4])
+    try:
+        run_request(request_path, result_path, progress_path, cancel_path)
+    except BaseException:
+        detail = traceback.format_exc()
+        try:
+            pathlib.Path(result_path).write_text(detail, encoding="utf-8")
+        except BaseException:
+            pass
+        raise
+
+
+def main() -> None:
+    request_path, result_path, progress_path, cancel_path = sys.argv[1:5]
+    run_request(request_path, result_path, progress_path, cancel_path)
 
 
 if __name__ == "__main__":

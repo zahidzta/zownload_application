@@ -42,6 +42,16 @@ versioned release or an immutable commit; no moving release channel is a pin.
         "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.08.19/yt-dlp_macos",
         "sha256": "0f192b7ec147ab6288885d6351d9ab67367640029b4377576ef46dd79cf7b202"
       }
+    },
+    "onedirArchives": {
+      "windowsX64": {
+        "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.08.19/yt-dlp_win.zip",
+        "sha256": "30b4c14aafab6082becff7881e41b76df46dc43ea7633479410a91e29da492bf"
+      },
+      "linuxX64": {
+        "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.08.19/yt-dlp_linux.zip",
+        "sha256": "32e72032766bef9199d99d15beb69fd52e46df8f8b06f0d8745db59e04d339e9"
+      }
     }
   },
   "ejs": {
@@ -257,8 +267,8 @@ dependencies needed to build the selected source distributions.
 
 | Target | yt-dlp/ejs | QuickJS | FFmpeg/MP3 encoder |
 |---|---|---|---|
-| Windows x64 Gate 0B probe | Official pinned `yt-dlp.exe` includes EJS; use the exact binary hash above. | Build `qjs.exe` from the locked C source in 0B-04/05. | Build `ffmpeg.exe` and `ffprobe.exe` from FFmpeg 8.1.3 with LAME 3.100 encoder and zlib 1.3.2 in 0B-10/11. |
-| Linux x64 | Official pinned `yt-dlp_linux` includes EJS; use the exact binary hash above. | Build `qjs` from the same source in 0B-06 and verify the Gate 4A package copy. | Gate 4A builds `ffmpeg` and `ffprobe` from the same locked FFmpeg, LAME encoder, and zlib sources using [`build-linux-engine.sh`](../scripts/gate-4a/build-linux-engine.sh). |
+| Windows x64 Gate 0B probe | Official pinned `yt-dlp.exe` includes EJS; Desktop v1 bundles the official pinned onedir archive `yt-dlp_win.zip` (OPT-12) using the locked SHA-256 above. | Build `qjs.exe` from the locked C source in 0B-04/05. | Build `ffmpeg.exe` and `ffprobe.exe` from FFmpeg 8.1.3 with LAME 3.100 encoder and zlib 1.3.2 in 0B-10/11. |
+| Linux x64 | Official pinned `yt-dlp_linux` includes EJS; Desktop v1 bundles the official pinned onedir archive `yt-dlp_linux.zip` (OPT-12) using the locked SHA-256 above. | Build `qjs` from the same source in 0B-06 and verify the Gate 4A package copy. | Gate 4A builds `ffmpeg` and `ffprobe` from the same locked FFmpeg, LAME encoder, and zlib sources using [`build-linux-engine.sh`](../scripts/gate-4a/build-linux-engine.sh). |
 | macOS x64 and arm64 | Official pinned universal `yt-dlp_macos` includes EJS; its hash is attested from the signed checksum file. | Build native `qjs` separately on each host in 0B-07/08. | Gate 4B builds `ffmpeg` and `ffprobe` from the same locked FFmpeg, LAME encoder, and zlib sources using [`build-macos-engine.sh`](../scripts/gate-4b/build-macos-engine.sh) and the LGPL-compatible configuration. |
 | Android arm64 | No official Android yt-dlp standalone executable is claimed. Gate 5A-02 approved and locked the CPython runtime and its source inputs. | Gate 5A-05 rebuilds the native Android `qjs` from the same source with NDK r30 and verifies its arm64 ELF dependencies; APK staging belongs to 5A-06 and device challenge proof to 5A-09. | Android executable and dependency configuration belongs to Gate 5A; no Android FFmpeg binary is attested by Gate 0B. |
 

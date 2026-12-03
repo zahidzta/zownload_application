@@ -66,7 +66,7 @@ export function AppShellView({ locale, children, flowStore, queueItems = [], que
     <Page
         title={t(locale, 'input.title')}
         headingClassName="sr-only"
-        className="mx-auto grid w-full max-w-[86.25rem] grid-cols-1 gap-section px-shell-inline pt-card pb-shell lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] lg:gap-card lg:pt-shell xl:px-0"
+        className="mx-auto grid w-full max-w-[75rem] grid-cols-1 gap-section px-shell-inline pt-card pb-shell lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] lg:gap-card lg:pt-shell xl:px-0"
       >
         <div className="app-shell-main min-w-0 lg:col-start-1">{children}</div>
         <div className="flex min-w-0 flex-col gap-stack lg:col-start-2 lg:gap-5">

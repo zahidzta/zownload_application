@@ -174,7 +174,7 @@ for path in "$relink/lib/libmp3lame.a" "$relink/lib/libz.a" \
   [[ -f "$path" ]] || fail "missing relinking input: $path"
 done
 
-configure_args="--target-os=android --arch=aarch64 --cpu=armv8-a --enable-cross-compile --cc=$cc --cxx=$cxx --ar=$ar --ranlib=$ranlib --nm=$nm --strip=$strip --sysroot=$sysroot --pkg-config=false --disable-autodetect --disable-x86asm --disable-network --disable-doc --disable-debug --disable-programs --disable-everything --enable-ffmpeg --enable-ffprobe --enable-gpl --disable-nonfree --disable-version3 --enable-static --disable-shared --enable-avdevice --enable-avfilter --enable-swresample --enable-swscale --enable-libmp3lame --enable-zlib --enable-protocol=file --enable-protocol=pipe --enable-indev=lavfi --enable-demuxer=aac --enable-demuxer=flac --enable-demuxer=image2 --enable-demuxer=matroska --enable-demuxer=mov --enable-demuxer=mp3 --enable-demuxer=ogg --enable-demuxer=wav --enable-muxer=mp3 --enable-muxer=mov --enable-decoder=aac --enable-decoder=alac --enable-decoder=av1 --enable-decoder=flac --enable-decoder=h264 --enable-decoder=hevc --enable-decoder=mjpeg --enable-decoder=mp3 --enable-decoder=mpeg4 --enable-decoder=opus --enable-decoder=png --enable-decoder=pcm_f32le --enable-decoder=pcm_s16le --enable-decoder=pcm_s24le --enable-decoder=pcm_s32le --enable-decoder=vorbis --enable-decoder=vp8 --enable-decoder=vp9 --enable-encoder=aac --enable-encoder=libmp3lame --enable-encoder=mjpeg --enable-encoder=mpeg4 --enable-parser=aac --enable-parser=av1 --enable-parser=flac --enable-parser=h264 --enable-parser=hevc --enable-parser=mjpeg --enable-parser=mpegaudio --enable-parser=mpeg4video --enable-parser=opus --enable-parser=png --enable-parser=vorbis --enable-parser=vp8 --enable-parser=vp9 --enable-bsf=aac_adtstoasc --enable-bsf=extract_extradata --enable-bsf=h264_mp4toannexb --enable-bsf=hevc_mp4toannexb --enable-filter=aformat --enable-filter=anull --enable-filter=color --enable-filter=format --enable-filter=scale --enable-filter=sine"
+configure_args="--target-os=android --arch=aarch64 --cpu=armv8-a --enable-cross-compile --cc=$cc --cxx=$cxx --ar=$ar --ranlib=$ranlib --nm=$nm --strip=$strip --sysroot=$sysroot --pkg-config=false --disable-autodetect --disable-x86asm --disable-network --disable-doc --disable-debug --disable-programs --disable-everything --enable-ffmpeg --enable-small --enable-gpl --disable-nonfree --disable-version3 --enable-static --disable-shared --enable-avdevice --enable-avfilter --enable-swresample --enable-swscale --enable-libmp3lame --enable-zlib --enable-protocol=file --enable-protocol=pipe --enable-indev=lavfi --enable-demuxer=aac --enable-demuxer=flac --enable-demuxer=image2 --enable-demuxer=matroska --enable-demuxer=mov --enable-demuxer=mp3 --enable-demuxer=ogg --enable-demuxer=wav --enable-muxer=mp3 --enable-muxer=mov --enable-decoder=aac --enable-decoder=alac --enable-decoder=av1 --enable-decoder=flac --enable-decoder=h264 --enable-decoder=hevc --enable-decoder=mjpeg --enable-decoder=mp3 --enable-decoder=mpeg4 --enable-decoder=opus --enable-decoder=png --enable-decoder=pcm_f32le --enable-decoder=pcm_s16le --enable-decoder=pcm_s24le --enable-decoder=pcm_s32le --enable-decoder=vorbis --enable-decoder=vp8 --enable-decoder=vp9 --enable-encoder=aac --enable-encoder=libmp3lame --enable-encoder=mjpeg --enable-encoder=mpeg4 --enable-parser=aac --enable-parser=av1 --enable-parser=flac --enable-parser=h264 --enable-parser=hevc --enable-parser=mjpeg --enable-parser=mpegaudio --enable-parser=mpeg4video --enable-parser=opus --enable-parser=png --enable-parser=vorbis --enable-parser=vp8 --enable-parser=vp9 --enable-bsf=aac_adtstoasc --enable-bsf=extract_extradata --enable-bsf=h264_mp4toannexb --enable-bsf=hevc_mp4toannexb --enable-filter=aformat --enable-filter=anull --enable-filter=color --enable-filter=format --enable-filter=scale --enable-filter=sine"
 configure_args="$configure_args --enable-filter=aresample --enable-muxer=mp4 --enable-decoder=wrapped_avframe"
 printf '%s\n' $configure_args > "$out/ffmpeg-configure-args.txt"
 if ! (
@@ -214,41 +214,33 @@ for name in CONFIG_LIBMP3LAME_ENCODER CONFIG_AAC_ENCODER CONFIG_MPEG4_ENCODER CO
   check_macro "$name" 1
 done
 
-if ! make -C "$ffmpeg_src" -j2 V=1 ffmpeg ffprobe > "$out/ffmpeg-build.log" 2>&1; then
+if ! make -C "$ffmpeg_src" -j2 V=1 ffmpeg > "$out/ffmpeg-build.log" 2>&1; then
   tail -n 50 "$out/ffmpeg-build.log" >&2
   fail 'FFmpeg Android build failed'
 fi
 
 ffmpeg_bin="$ffmpeg_src/ffmpeg"
-ffprobe_bin="$ffmpeg_src/ffprobe"
 "$strip" --strip-unneeded "$ffmpeg_bin"
-"$strip" --strip-unneeded "$ffprobe_bin"
 
-for bin in "$ffmpeg_bin" "$ffprobe_bin"; do
-  file_header="$("$readelf" -h "$bin")"
-  [[ "$file_header" == *AArch64* ]] || fail "$bin is not AArch64 ELF"
-  program_headers="$("$readelf" -l "$bin")"
-  grep -q '/system/bin/linker64' <<< "$program_headers" || fail "$bin has the wrong Android interpreter"
-  strings "$bin" | grep -F 'FFmpeg version 8.1.3' >/dev/null || fail "$bin does not contain the locked FFmpeg version"
-  needed="$("$readelf" -d "$bin" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')"
-  [[ -n "$needed" ]] || fail "$bin has no dynamic system libraries"
-  while IFS= read -r library; do
-    case "$library" in
-      libc.so|libm.so|libdl.so|liblog.so|libandroid.so) ;;
-      *) fail "$bin has unexpected ELF dependency $library" ;;
-    esac
-  done <<< "$needed"
-  if [[ "$bin" == "$ffmpeg_bin" ]]; then
-    printf '%s\n' "$needed" > "$out/ffmpeg-needed-libs.txt"
-  else
-    printf '%s\n' "$needed" > "$out/ffprobe-needed-libs.txt"
-  fi
-done
+file_header="$("$readelf" -h "$ffmpeg_bin")"
+[[ "$file_header" == *AArch64* ]] || fail "$ffmpeg_bin is not AArch64 ELF"
+program_headers="$("$readelf" -l "$ffmpeg_bin")"
+grep -q '/system/bin/linker64' <<< "$program_headers" || fail "$ffmpeg_bin has the wrong Android interpreter"
+strings "$ffmpeg_bin" | grep -F 'FFmpeg version 8.1.3' >/dev/null || fail "$ffmpeg_bin does not contain the locked FFmpeg version"
+needed="$("$readelf" -d "$ffmpeg_bin" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')"
+[[ -n "$needed" ]] || fail "$ffmpeg_bin has no dynamic system libraries"
+while IFS= read -r library; do
+  case "$library" in
+    libc.so|libm.so|libdl.so|liblog.so|libandroid.so) ;;
+    *) fail "$ffmpeg_bin has unexpected ELF dependency $library" ;;
+  esac
+done <<< "$needed"
+printf '%s\n' "$needed" > "$out/ffmpeg-needed-libs.txt"
 
+rm -f "$out/ffprobe" "$out/ffprobe-needed-libs.txt"
 install -m 0755 "$ffmpeg_bin" "$out/ffmpeg"
-install -m 0755 "$ffprobe_bin" "$out/ffprobe"
 
-python3 - "$out/android-ffmpeg-manifest.json" "$out/ffmpeg" "$out/ffprobe" "$clang_version" "$make_version" "$host_gcc_version" "$configure_args" <<'PY'
+python3 - "$out/android-ffmpeg-manifest.json" "$out/ffmpeg" "$clang_version" "$make_version" "$host_gcc_version" "$configure_args" <<'PY'
 import hashlib
 import json
 import os
@@ -277,12 +269,11 @@ manifest = {
         "zlib": {"version": "1.3.2", "sha256": "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16"},
         "ffmpegSignature": {"sha256": "5f2880c7fea01f8694d30cb9d06362f77241ee67ce5926b157a226b18f08a538", "keyFingerprint": "FCF986EA15E6E293A5644F10B4322F04D67658D8"},
     },
-    "toolchain": {"host": "Ubuntu 24.04", "ndk": "30.0.16248370", "clang": sys.argv[4], "make": sys.argv[5], "hostGcc": sys.argv[6]},
-    "configureArgs": shlex.split(sys.argv[7]),
-    "artifacts": {"ffmpeg": artifact(sys.argv[2]), "ffprobe": artifact(sys.argv[3])},
+    "toolchain": {"host": "Ubuntu 24.04", "ndk": "30.0.16248370", "clang": sys.argv[3], "make": sys.argv[4], "hostGcc": sys.argv[5]},
+    "configureArgs": shlex.split(sys.argv[6]),
+    "artifacts": {"ffmpeg": artifact(sys.argv[2])},
     "elfDependencies": {
         "ffmpeg": open(os.path.join(os.path.dirname(sys.argv[2]), "ffmpeg-needed-libs.txt"), encoding="utf-8").read().splitlines(),
-        "ffprobe": open(os.path.join(os.path.dirname(sys.argv[2]), "ffprobe-needed-libs.txt"), encoding="utf-8").read().splitlines(),
     },
     "relinkMaterials": {
         "libmp3lame.a": artifact(os.path.join(os.path.dirname(sys.argv[2]), "relink-materials", "lib", "libmp3lame.a")),
@@ -298,8 +289,7 @@ with open(sys.argv[1], "w", encoding="utf-8", newline="\n") as stream:
 PY
 
 success=1
-printf 'PASS: built FFmpeg/ffprobe 8.1.3 for Android arm64-v8a with GPL enabled, nonfree/x264/x265 disabled.\n'
+printf 'PASS: built FFmpeg 8.1.3 for Android arm64-v8a with GPL enabled, nonfree/x264/x265 disabled.\n'
 printf 'FFmpeg SHA-256: %s\n' "$(hash_file "$out/ffmpeg")"
-printf 'ffprobe SHA-256: %s\n' "$(hash_file "$out/ffprobe")"
 printf 'Manifest: %s\n' "$out/android-ffmpeg-manifest.json"
 

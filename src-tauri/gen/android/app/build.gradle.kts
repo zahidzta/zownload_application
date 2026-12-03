@@ -126,6 +126,7 @@ android {
             optimization {
                enable = true
             }
+            isShrinkResources = true
             proguardFiles(
                 *fileTree(".") {
                   include("**/*.pro")
@@ -159,6 +160,9 @@ android {
     }
     packaging {
         jniLibs.useLegacyPackaging = true
+    }
+    androidResources {
+        noCompress += "zip"
     }
 }
 
