@@ -190,6 +190,7 @@ $runtimeArchive = Join-Path $apkAssets 'python-runtime.zip'
 
 # Recreate the generated JNI and runtime-tree staging folders. Verify resolved
 # paths stay inside this task's ignored work directory before removing stale files.
+New-Item -ItemType Directory -Force -Path $work | Out-Null
 $resolvedWork = (Resolve-Path -LiteralPath $work).Path.TrimEnd('\', '/')
 foreach ($generatedFolder in @($stageJni, $stageAssets)) {
     if (Test-Path -LiteralPath $generatedFolder -PathType Container) {
