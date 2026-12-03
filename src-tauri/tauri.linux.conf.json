@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "resources": {
+      "resources/linux-engine/yt-dlp_linux.zip": "binaries/yt-dlp_linux.zip",
+      "resources/linux-engine/ffmpeg": "binaries/ffmpeg",
+      "resources/linux-engine/qjs": "binaries/qjs"
+    }
+  }
+}
