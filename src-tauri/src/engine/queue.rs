@@ -1540,8 +1540,7 @@ mod tests {
     #[test]
     fn kick_sets_expanded_playlist_to_downloading() {
         let db_path = test_path();
-        let root =
-            std::env::temp_dir().join(format!("zownload-pl-kick-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("zownload-pl-kick-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         let db = Arc::new(Mutex::new(Database::open_at(&db_path).unwrap()));
         let events = Arc::new(Mutex::new(Vec::new()));

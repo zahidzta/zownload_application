@@ -282,7 +282,7 @@ elseif ($Case -eq 'docs') {
 }
 elseif ($Case -eq 'rehearsal') {
     $tauriConf = Get-Content -LiteralPath (Join-Path $root 'src-tauri\tauri.conf.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    Assert-True ([string]$tauriConf.version -ceq '0.0.5') "Expected tauri.conf.json version 0.0.5, found $($tauriConf.version)."
+    Assert-True ([string]$tauriConf.version -in @('0.0.5', '1.0.0')) "Expected tauri.conf.json version 0.0.5 or 1.0.0, found $($tauriConf.version)."
 
     $ghExe = 'C:\Program Files\GitHub CLI\gh.exe'
     Assert-True (Test-Path -LiteralPath $ghExe -PathType Leaf) "GitHub CLI missing at $ghExe"
@@ -325,6 +325,60 @@ elseif ($Case -eq 'rehearsal') {
     Assert-MarkdownLinks -Files @($evidencePath)
     Assert-GitDiffClean
     Write-Output 'PASS: Gate 6B rehearsal verification succeeded.'
+}
+elseif ($Case -eq 'install-matrix') {
+    $matrixPath = Join-Path $root 'docs\gates\evidence\6b\6b-07-install-update-matrix.md'
+    Assert-True (Test-Path -LiteralPath $matrixPath -PathType Leaf) "Missing $matrixPath"
+    $matrixText = Get-Content -LiteralPath $matrixPath -Raw -Encoding UTF8
+    foreach ($required in @(
+        'NSIS',
+        'WiX',
+        '\.exe',
+        '\.msi',
+        '\.AppImage',
+        '\.deb',
+        'OnePlus BE2011',
+        'keytool',
+        'B2:26:03:19:C0:CA:D6:55:BC:1E:13:64:60:05:56:99:66:BA:28:EF:30:7C:68:51:82:FE:CD:D8:5A:B1:D8:6B'
+    )) {
+        Assert-True ($matrixText -match $required) "6b-07-install-update-matrix.md is missing required entry: $required"
+    }
+    Assert-MarkdownLinks -Files @($matrixPath)
+    Assert-GitDiffClean
+    Write-Output 'PASS: Gate 6B install-matrix verification succeeded.'
+}
+elseif ($Case -eq 'checkpoint') {
+    $checkpointPath = Join-Path $root 'docs\gates\evidence\6b\checkpoint.md'
+    $tasksPath = Join-Path $root 'docs\gates\evidence\6b\tasks.md'
+    $optCheckpointPath = Join-Path $root 'docs\gates\evidence\opt\checkpoint.md'
+    $statePath = Join-Path $root 'docs\STATE.md'
+    $gate6bPath = Join-Path $root 'docs\gates\gate-6b.md'
+    $gateOptPath = Join-Path $root 'docs\gates\gate-optimization.md'
+
+    foreach ($reqFile in @($checkpointPath, $tasksPath, $optCheckpointPath, $statePath, $gate6bPath, $gateOptPath)) {
+        Assert-True (Test-Path -LiteralPath $reqFile -PathType Leaf) "Missing checkpoint document: $reqFile"
+    }
+
+    $checkpointText = Get-Content -LiteralPath $checkpointPath -Raw -Encoding UTF8
+    foreach ($n in 1..36) {
+        $acId = 'AC-{0:D2}' -f $n
+        Assert-True ($checkpointText.Contains($acId)) "docs/gates/evidence/6b/checkpoint.md is missing traceability row for $acId."
+    }
+
+    $tauriConf = Get-Content -LiteralPath (Join-Path $root 'src-tauri\tauri.conf.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $tauriProps = Get-Content -LiteralPath (Join-Path $root 'src-tauri\gen\android\app\tauri.properties') -Raw -Encoding UTF8
+    $propMatch = [regex]::Match($tauriProps, '(?m)^tauri\.android\.versionName=(.+)$')
+    Assert-True $propMatch.Success 'Missing tauri.android.versionName in tauri.properties.'
+    Assert-True ($propMatch.Groups[1].Value.Trim() -ceq [string]$tauriConf.version) `
+        "Version mismatch between tauri.conf.json ($($tauriConf.version)) and tauri.properties ($($propMatch.Groups[1].Value.Trim()))."
+
+    $stateLines = @(Get-Content -LiteralPath $statePath -Encoding UTF8)
+    Assert-True ($stateLines.Count -le 70) "docs/STATE.md exceeds 70 lines ($($stateLines.Count) lines)."
+
+    $all6bMd = @(Get-ChildItem -LiteralPath (Join-Path $root 'docs\gates\evidence\6b') -Filter '*.md' | ForEach-Object { $_.FullName })
+    Assert-MarkdownLinks -Files (@($statePath, $gate6bPath, $gateOptPath, $optCheckpointPath) + $all6bMd)
+    Assert-GitDiffClean
+    Write-Output 'PASS: Gate 6B checkpoint verification succeeded.'
 }
 else {
     throw "Verification case '$Case' is not implemented yet in scripts/gate-6b/verify.ps1."

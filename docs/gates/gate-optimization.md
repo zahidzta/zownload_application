@@ -5,6 +5,7 @@
 
 ## Scope and checkpoint
 
+- **Status:** **Accepted by owner on 2026-12-02 (Option A)** without re-running `app-v0.0.5`; see [Gate OPT checkpoint](evidence/opt/checkpoint.md).
 - Source: audit of the repository on 2026-12-01 (size and URL-analysis review); current status: [`docs/STATE.md`](../STATE.md); release context: [Gate 6B plan](gate-6b.md).
 - Strict deliverable: a pre-`v1.0.0` optimization pass that (1) reduces the size of the Windows, Linux, and Android artifacts and (2) accelerates URL analysis and the Analyze -> Download handoff, with measured before/after evidence.
 - Exit evidence: before/after artifact sizes, before/after timings, passing regression suites, `docs/gates/evidence/opt/checkpoint.md`, and explicit owner acceptance.
@@ -45,19 +46,19 @@ The frontend is already small (`dist/assets/index-*.js` is about 298 KB); almost
 
 | Done | ID | Category | Tier | Platforms | Estimated gain |
 |:---:|---|---|---|---|---|
-| [ ] | `OPT-01` | Size | Quick win | All | ~40–60% smaller Rust binary (~5–12 MB Desktop, ~2–3 MiB compressed Android) |
-| [ ] | `OPT-02` | Size | Quick win | Android | 2.57 MiB compressed (6.65 MiB uncompressed), zero runtime risk |
-| [ ] | `OPT-03` | Size | Quick win | Android | ~10.5 MiB compressed APK, ~40 MiB installed |
-| [ ] | `OPT-04` | Size | Quick win | All | ~3.5–4 MB per platform uncompressed, ~1.2 MiB compressed |
-| [ ] | `OPT-05` | Size | Quick win | Android, Frontend, Desktop | ~0.5–1 MiB |
-| [ ] | `OPT-06` | Size | High impact | All | ~20–45 MB Linux, ~10–15 MB Windows, ~3.3 MiB compressed Android |
-| [ ] | `OPT-07` | Size | High impact | Linux | Substantial AppImage reduction (baseline 150.79 MB) |
-| [ ] | `OPT-08` | Speed | Quick win | Desktop, Android | -1.5 to -4 s on repeated YouTube analyses/downloads |
-| [ ] | `OPT-09` | Speed | Quick win | Desktop | -50 to -300 ms CPU/memory, no orphaned `yt-dlp` runs |
-| [ ] | `OPT-10` | Speed | Quick win | Android | -1.5 to -4 s on first analysis, no stall during downloads |
-| [ ] | `OPT-11` | Speed | High impact | Desktop, Android | -3 to -8 s on Analyze -> Download, halves playlist per-entry spawns |
-| [ ] | `OPT-12` | Speed | High impact | Desktop | -1 to -3 s on every analyze, probe, download, and startup |
-| [ ] | `OPT-13` | Verification | Checkpoint | All | Measured before/after evidence and owner acceptance |
+| [x] | `OPT-01` | Size | Quick win | All | ~40–60% smaller Rust binary (~5–12 MB Desktop, ~2–3 MiB compressed Android) |
+| [x] | `OPT-02` | Size | Quick win | Android | 2.57 MiB compressed (6.65 MiB uncompressed), zero runtime risk |
+| [x] | `OPT-03` | Size | Quick win | Android | ~10.5 MiB compressed APK, ~40 MiB installed |
+| [x] | `OPT-04` | Size | Quick win | All | ~3.5–4 MB per platform uncompressed, ~1.2 MiB compressed |
+| [x] | `OPT-05` | Size | Quick win | Android, Frontend, Desktop | ~0.5–1 MiB |
+| [x] | `OPT-06` | Size | High impact | All | ~20–45 MB Linux, ~10–15 MB Windows, ~3.3 MiB compressed Android |
+| [x] | `OPT-07` | Size | High impact | Linux | Substantial AppImage reduction (baseline 150.79 MB) |
+| [x] | `OPT-08` | Speed | Quick win | Desktop, Android | -1.5 to -4 s on repeated YouTube analyses/downloads |
+| [x] | `OPT-09` | Speed | Quick win | Desktop | -50 to -300 ms CPU/memory, no orphaned `yt-dlp` runs |
+| [x] | `OPT-10` | Speed | Quick win | Android | -1.5 to -4 s on first analysis, no stall during downloads |
+| [x] | `OPT-11` | Speed | High impact | Desktop, Android | -3 to -8 s on Analyze -> Download, halves playlist per-entry spawns |
+| [x] | `OPT-12` | Speed | High impact | Desktop | -1 to -3 s on every analyze, probe, download, and startup |
+| [x] | `OPT-13` | Verification | Checkpoint | All | Measured before/after evidence and owner acceptance |
 
 ## Part 1 — Application size reduction tasks
 

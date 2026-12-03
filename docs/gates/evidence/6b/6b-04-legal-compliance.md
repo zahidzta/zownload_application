@@ -55,3 +55,9 @@ Before authorizing a public `v1.0.0` release (beyond internal/prerelease testing
 
 - Command: `powershell -NoProfile -File scripts/gate-6b/verify.ps1 -Case compliance`
 - Result: `PASS` (`test-compliance-bundle.py` 4/4 passed; `build-compliance-bundle.py audit-licenses` reported `unresolved=0` across 195 npm, 502 Cargo, 79 Android Maven, and 2 Tauri Android module dependencies; deterministic `build` + `verify` smoke passed; relative links and `git diff --check` passed).
+
+## 6. Owner Pre-Public Sign-Off (2026-12-02)
+
+- **Section 3 (Legal & Compliance Posture):** Owner approved keeping desktop FFmpeg as `LGPL-2.1-or-later`, publishing the dedicated `compliance-v1.0.0` release alongside `app-v1.0.0`, and retaining the copyright/ToS disclaimers in `README.md` and Settings.
+- **Section 4 (Microsoft VC++/UCRT Redistribution):** Owner confirmed redistribution approval for the proprietary Microsoft Visual C++/UCRT runtime DLLs embedded in the official Windows `yt-dlp_win.zip` onedir archive (`30b4c14aafab6082becff7881e41b76df46dc43ea7633479410a91e29da492bf`, introduced in `OPT-12`).
+- **Post-OPT alignment:** `OPT-06` dropped `ffprobe` across Windows, Linux, and Android v1 builds, and `OPT-12` switched desktop `yt-dlp` to official onedir archives (`yt-dlp_win.zip`, `yt-dlp_linux.zip`), reflected in [THIRD-PARTY-NOTICES.md](../../../THIRD-PARTY-NOTICES.md) and `build-compliance-bundle.py`.

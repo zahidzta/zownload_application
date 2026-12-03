@@ -10,7 +10,11 @@ use serde::{Deserialize, Serialize};
 use std::io::Read;
 #[cfg(target_os = "linux")]
 use std::process::{Command, Stdio};
-#[cfg(any(target_os = "windows", target_os = "linux", all(test, not(target_os = "android"))))]
+#[cfg(any(
+    target_os = "windows",
+    target_os = "linux",
+    all(test, not(target_os = "android"))
+))]
 use std::time::Duration;
 use std::{
     fs::{self, File},

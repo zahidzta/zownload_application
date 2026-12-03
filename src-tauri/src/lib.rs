@@ -162,7 +162,11 @@ impl AnalysisCache {
         }
     }
 
-    fn prune_expired(inner: &mut AnalysisCacheInner, ttl: std::time::Duration, now: std::time::Instant) {
+    fn prune_expired(
+        inner: &mut AnalysisCacheInner,
+        ttl: std::time::Duration,
+        now: std::time::Instant,
+    ) {
         inner
             .single_infos
             .retain(|(_, _, analyzed_at)| now.saturating_duration_since(*analyzed_at) < ttl);
@@ -545,7 +549,9 @@ mod tests {
                 .as_deref(),
             Some(br#"{"id":"1","title":"Song"}"#.as_slice())
         );
-        assert!(cache.lookup_single_info("https://example.com/missing").is_none());
+        assert!(cache
+            .lookup_single_info("https://example.com/missing")
+            .is_none());
 
         cache.invalidate_single_info("https://example.com/watch?v=1");
         assert!(cache

@@ -564,8 +564,8 @@ fn parse_raw_playlist_snapshot(raw: &RawInfo) -> Result<(String, PlaylistSnapsho
             .or_else(|| nonempty_str(&entry.webpage_url))
             .map(str::to_owned)
             .or_else(|| {
-                let key = nonempty_str(&entry.ie_key)
-                    .or_else(|| nonempty_str(&entry.extractor_key));
+                let key =
+                    nonempty_str(&entry.ie_key).or_else(|| nonempty_str(&entry.extractor_key));
                 let id = nonempty_str(&entry.id)?;
                 if matches!(key, Some("Youtube"))
                     && id.len() <= 64
@@ -1001,9 +1001,11 @@ mod tests {
             assert!(args.contains(&OsString::from(r"quickjs:C:\App Data\engine\qjs.exe")));
             assert!(!args.contains(&OsString::from("--no-cache-dir")));
             let expected_cache = paths.yt_dlp_cache_dir();
-            assert!(args
-                .windows(2)
-                .any(|pair| pair == [OsString::from("--cache-dir"), expected_cache.as_os_str().into()]));
+            assert!(args.windows(2).any(|pair| pair
+                == [
+                    OsString::from("--cache-dir"),
+                    expected_cache.as_os_str().into()
+                ]));
             assert_eq!(args[0], "--ignore-config");
         }
         assert_eq!(
@@ -1142,7 +1144,10 @@ mod tests {
         )
         .unwrap();
         assert!(!broken);
-        assert_eq!(serde_json::to_value(parsed).unwrap()["videoHeights"], json!([360]));
+        assert_eq!(
+            serde_json::to_value(parsed).unwrap()["videoHeights"],
+            json!([360])
+        );
 
         let mut broken = false;
         assert!(parse_result_classified(SINGLE_URL, b"{not json", &mut broken).is_err());

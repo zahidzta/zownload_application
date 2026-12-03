@@ -931,18 +931,8 @@ pub(crate) fn run_single_classified(
     broken: &mut bool,
 ) -> Result<Completed, AppError> {
     run_single_with_cache_classified(
-        paths,
-        supervisor,
-        disk,
-        app_data,
-        queue_id,
-        request,
-        None,
-        cancel,
-        observe,
-        persist,
-        &mut false,
-        broken,
+        paths, supervisor, disk, app_data, queue_id, request, None, cancel, observe, persist,
+        &mut false, broken,
     )
 }
 
@@ -1151,13 +1141,8 @@ fn run_media_classified(
                             }
                         })
                     };
-                    let args = download_args(
-                        paths,
-                        request,
-                        &disk.work_dir,
-                        height,
-                        Some(&cached_path),
-                    );
+                    let args =
+                        download_args(paths, request, &disk.work_dir, height, Some(&cached_path));
                     let run = supervisor.run_observed(
                         &paths.yt_dlp,
                         &args,
@@ -1294,7 +1279,13 @@ fn run_media_classified(
                         playlist_title.unwrap_or(""),
                     );
                     result = supervisor
-                        .run(&paths.ffmpeg, &retry_args, TIMEOUT, DIAGNOSTIC_LIMIT, cancel)
+                        .run(
+                            &paths.ffmpeg,
+                            &retry_args,
+                            TIMEOUT,
+                            DIAGNOSTIC_LIMIT,
+                            cancel,
+                        )
                         .map_err(run_error)?;
                 }
                 if !result.status.success() {
@@ -1408,30 +1399,29 @@ mod tests {
         assert_eq!(args.last().unwrap(), &OsString::from(&request.url));
         assert!(!args.contains(&OsString::from("--no-cache-dir")));
         let expected_cache = paths.yt_dlp_cache_dir();
-        assert!(args
-            .windows(2)
-            .any(|pair| pair == [OsString::from("--cache-dir"), expected_cache.as_os_str().into()]));
+        assert!(args.windows(2).any(|pair| pair
+            == [
+                OsString::from("--cache-dir"),
+                expected_cache.as_os_str().into()
+            ]));
         assert!(args.contains(&OsString::from("--no-playlist")));
         assert!(args.contains(&OsString::from("Merger+ffmpeg_o:-c:a aac")));
         assert!(args.contains(&OsString::from("VideoConvertor+ffmpeg_o:-vf scale=-2:720")));
         assert!(args.contains(&OsString::from("bv*[height=720]+ba/b[height=720]")));
 
-        let uncached_args = download_args(
-            &paths,
-            &request,
-            Path::new("C:/Data/partial"),
-            None,
-            None,
-        );
+        let uncached_args =
+            download_args(&paths, &request, Path::new("C:/Data/partial"), None, None);
         assert!(uncached_args.contains(&OsString::from("bv*[height<=720]+ba/b[height<=720]")));
         assert!(uncached_args.contains(&OsString::from("--write-info-json")));
         assert!(uncached_args.contains(&OsString::from("--no-simulate")));
-        assert!(uncached_args
-            .windows(2)
-            .any(|pair| pair == [OsString::from("--print"), OsString::from("before_dl:ZP0|%(id)s|%(title)s")]));
-        assert!(!uncached_args
-            .iter()
-            .any(|arg| arg.to_string_lossy().contains("VideoConvertor+ffmpeg_o:-vf scale")));
+        assert!(uncached_args.windows(2).any(|pair| pair
+            == [
+                OsString::from("--print"),
+                OsString::from("before_dl:ZP0|%(id)s|%(title)s")
+            ]));
+        assert!(!uncached_args.iter().any(|arg| arg
+            .to_string_lossy()
+            .contains("VideoConvertor+ffmpeg_o:-vf scale")));
 
         let cached_args = download_args(
             &paths,
@@ -1551,13 +1541,7 @@ mod tests {
             #[cfg(target_os = "macos")]
             ffprobe: "C:/Data/ffprobe".into(),
         };
-        let args = download_args(
-            &paths,
-            &download,
-            Path::new("C:/Data/partial"),
-            None,
-            None,
-        );
+        let args = download_args(&paths, &download, Path::new("C:/Data/partial"), None, None);
         assert!(args.windows(2).any(|pair| pair == ["-f", "ba/b"]));
         assert!(args.contains(&OsString::from("--no-playlist")));
         assert!(args.contains(&OsString::from("--progress")));
@@ -1819,7 +1803,8 @@ mod tests {
     #[cfg(target_os = "windows")]
     #[test]
     fn cached_info_uses_single_load_spawn_and_falls_back_on_403_without_breakage() {
-        let root = std::env::temp_dir().join(format!("zownload-single-cache-{}", uuid::Uuid::new_v4()));
+        let root =
+            std::env::temp_dir().join(format!("zownload-single-cache-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let app_data = root.join("app-data");
         let stub = root.join("yt-dlp.exe");
@@ -1917,7 +1902,11 @@ fn main() {
         assert!(!broken);
         assert!(!invalidated);
         assert_eq!(done1.selected_height, Some(720));
-        let lines1: Vec<String> = fs::read_to_string(&trace).unwrap().lines().map(str::to_owned).collect();
+        let lines1: Vec<String> = fs::read_to_string(&trace)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
         assert_eq!(lines1.len(), 1);
         assert!(lines1[0].starts_with("CACHED|"));
 
@@ -1954,7 +1943,11 @@ fn main() {
         assert!(!broken2);
         assert!(invalidated2);
         assert_eq!(done2.selected_height, Some(720));
-        let lines2: Vec<String> = fs::read_to_string(&trace).unwrap().lines().map(str::to_owned).collect();
+        let lines2: Vec<String> = fs::read_to_string(&trace)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect();
         assert_eq!(lines2.len(), 2);
         assert!(lines2[0].starts_with("CACHED|"));
         assert!(lines2[1].starts_with("LIVE|"));
@@ -1964,8 +1957,7 @@ fn main() {
 
     #[test]
     fn source_file_and_cover_file_handle_webp_and_other_thumbnails() {
-        let root =
-            std::env::temp_dir().join(format!("zownload-cover-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("zownload-cover-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&root).unwrap();
         let webm = root.join("source.webm");
         let webp = root.join("source.webp");
