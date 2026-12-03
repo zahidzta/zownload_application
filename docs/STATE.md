@@ -2,17 +2,10 @@
 
 ## Current checkpoint and next task
 
-- **Checkpoint:** Gate 3C was accepted on 2026-11-02, Gate 4A on 2026-11-12, Gate 4B on 2026-11-22, Gate 5A on 2026-11-25, Gate 5B on 2026-11-28, Gate 5C on 2026-11-28, and Gate 6A on 2026-11-29; see the [Gate 3C](gates/evidence/3c/checkpoint.md), [Gate 4A](gates/evidence/4a/checkpoint.md), [Gate 4B](gates/evidence/4b/checkpoint.md), [Gate 5A](gates/evidence/5a/checkpoint.md), [Gate 5B](gates/evidence/5b/checkpoint.md), [Gate 5C](gates/evidence/5c/checkpoint.md), and [Gate 6A](gates/evidence/6a/checkpoint.md) checkpoints. `app-v0.0.1` remains an unchanged draft; stable `app-v0.0.2` remains the Linux update-review candidate.
-- **Gate 6B plan:** Accepted by the owner on 2026-11-29 (eight-session budget; Option A prerelease `app-v0.0.5`, Android CI signing, dedicated compliance release, and macOS deferred out of v1); [plan](gates/gate-6b.md).
-- **Next task:** Complete `6B-07` manual install/update matrix + keystore drill (and owner `compliance-v0.0.5` upload) on branch `task-6b-02-08`.
-- **Completed 6B-01:** Recorded Gate 6A acceptance, archived Gate 6A task entries, recorded post-v1 macOS deferral, and drafted the accepted Gate 6B plan (V0–V7); V0 passed; commit `9be557b`; [Gate 6B plan](gates/gate-6b.md).
-- **Completed 6B-02:** Aligned `PROJECT.md`, `docs/PROJECT-INDEX.md`, and `release-android.py` to the 10-asset v1 allowlist with macOS deferred post-v1; V1 passed; commit `9449f33`; [6B-02 evidence](gates/evidence/6b/6b-02-scope-macos-defer.md).
-- **Completed 6B-03:** Enabled CI-signed `arm64-v8a` APK release in `android-release.yml` and added unified 10-asset `verify-release.py` (`AC-23`); V2 passed; commit `ec2cb32`; [6B-03 evidence](gates/evidence/6b/6b-03-release-ci.md).
-- **Completed 6B-04:** Audited transitive npm/Cargo/Android licenses (0 unresolved), refreshed `docs/THIRD-PARTY-NOTICES.md`, added deterministic `build-compliance-bundle.py`, and recorded the legal/MS runtime dossier (`AC-36`); V3 passed; commit `ca172e9`; [6B-04 evidence](gates/evidence/6b/6b-04-legal-compliance.md).
-- **Completed 6B-05:** Finalized `README.md` install/legal/compliance guide and added `docs/SUPPORT.md` with exact per-OS `<app_data>/logs/zownload.log` paths; V4 passed; commit `005af8c`; [6B-05 evidence](gates/evidence/6b/6b-05-docs-support.md).
-- **Completed 6B-06:** Published `app-v0.0.5` prerelease (10/10 assets verified), verified `compliance-v0.0.5` locally, and passed `windows-install-review.yml` (`0.0.4 -> 0.0.5`); V5 passed; commit `205f489`; [6B-06 evidence](gates/evidence/6b/6b-06-rehearsal-release.md).
+- **Checkpoint:** Gate 3C was accepted on 2026-11-02, Gate 4A on 2026-11-12, Gate 4B on 2026-11-22, Gate 5A on 2026-11-25, Gate 5B on 2026-11-28, Gate 5C on 2026-11-28, Gate 6A on 2026-11-29, and Gate OPT & Gate 6B on 2026-12-02 (Option A); see the [Gate OPT](gates/evidence/opt/checkpoint.md) and [Gate 6B](gates/evidence/6b/checkpoint.md) checkpoints. `app-v0.0.5` and `compliance-v0.0.5` remain prereleases; version is bumped to `1.0.0` on `task-6b-02-08` (PR `#165`).
+- **Next task:** Owner merges PR `#165` after CI passes and publishes `app-v1.0.0` (10/10 assets) + `compliance-v1.0.0` (4/4 assets staged under `work/gate-6b/compliance-v1.0.0/`).
 - **Android CI maintenance:** The `5A-06` Android distribution blocker was closed on 2026-11-28; CI APK release publishing is enabled and verified on `app-v0.0.5` ([46348855545](https://github.com/zahidzta/zownload_application/actions/runs/46348855545)).
-- **Windows app fix:** Signed `0.0.5` Windows installers and `windows-install-review.yml` (`0.0.4 -> 0.0.5`, [46341809854](https://github.com/zahidzta/zownload_application/actions/runs/46341809854)) passed; manual host install/update check remains in `6B-07`.
+- **Windows app fix:** Signed `0.0.5` Windows installers and `windows-install-review.yml` (`0.0.4 -> 0.0.5`, [46341809854](https://github.com/zahidzta/zownload_application/actions/runs/46341809854)) passed; post-OPT Windows/Linux/Android manual matrix closed in [6B-07](gates/evidence/6b/6b-07-install-update-matrix.md).
 - **Owner direction:** The v0.0.2 desktop window is horizontal 1350×770; the stable release was authorized for update review.
 
 ## Accepted gates
@@ -36,6 +29,8 @@
 - 5B — accepted by owner 2026-11-28; [checkpoint](gates/evidence/5b/checkpoint.md) and [task evidence](gates/evidence/5b/tasks.md).
 - 5C — accepted by owner 2026-11-28; [checkpoint](gates/evidence/5c/checkpoint.md) and [task evidence](gates/evidence/5c/tasks.md).
 - 6A — accepted by owner 2026-11-29; [checkpoint](gates/evidence/6a/checkpoint.md) and [task evidence](gates/evidence/6a/tasks.md).
+- OPT — accepted by owner 2026-12-02 (Option A); [checkpoint](gates/evidence/opt/checkpoint.md).
+- 6B — accepted by owner 2026-12-02; [checkpoint](gates/evidence/6b/checkpoint.md) and [task evidence](gates/evidence/6b/tasks.md).
 
 ## Standing decisions
 
@@ -49,9 +44,8 @@
 
 ## Open release items
 
-- The `5A-06` Android distribution blocker was **explicitly closed by the owner on 2026-11-28** after reviewing [5a-06-package-provenance.md](gates/evidence/5a/5a-06-package-provenance.md); APK release upload remains deferred to Gate 6B.
-- Other open release items: legal review before first public release; per-release source bundle and Microsoft runtime entitlement checks; Windows v0.0.2 signed rebuild and update/install review; maintaining an off-machine encrypted keystore copy and completing the `keytool` readability drill before public release.
-- Deferred Android follow-ups: recheck classified CI/deprecation warnings on Tauri or AGP upgrades and replace the deprecated production foreground-service notification builder; WebView `OnBackPressedCallback` verified on `OnePlus BE2011` API 29 (`6A-06`), while API 34+ predictive-Back animation needs an API 34+ device; keep the Kotlin adapter independent of bundled binary paths, versions, and FFmpeg configuration.
+- **Closed on 2026-12-02 for `v1.0.0`:** Pre-public legal/compliance review (`6B-04` §3), Microsoft VC++/UCRT redistribution approval (`6B-04` §4), `compliance-v1.0.0` bundle staging, Windows upgrade review (`46341809854`), post-OPT manual install/download matrix (`6B-07`), and off-machine encrypted Android keystore backup + `keytool` drill (`6B-07`).
+- **Deferred post-v1:** macOS builds/notarization (deferred 2026-11-29); rechecking classified CI/deprecation warnings on Tauri/AGP upgrades and replacing the deprecated Android foreground-service notification builder; API 34+ predictive-Back animation check on an API 34+ device; keeping the Kotlin adapter independent of bundled binary paths, versions, and FFmpeg configuration.
 
 ## Open owner questions
 
