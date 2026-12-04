@@ -28,7 +28,7 @@ Zownload supports hundreds of sites, including:
 
 ## Download
 
-- **Official download page:** [Download Zownload](https://YOUR-LANDING-PAGE-URL) *(replace with your landing page link)*
+- **Official download page:** [Download Zownload](https://zahidzta.github.io/zownload_application/)
 - **GitHub Releases:** [All releases](https://github.com/zahidzta/zownload_application/releases) (`app-v<version>`)
 
 > **Coming soon:** A terminal (CLI) version of Zownload is on the way.
