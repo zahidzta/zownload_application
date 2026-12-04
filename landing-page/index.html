@@ -1,0 +1,539 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- SPDX-FileCopyrightText: 2026 zahidzta -->
+<!DOCTYPE html>
+<html lang="es" id="top">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>zownload · Descarga MP3 y MP4 desde casi cualquier web</title>
+  <meta name="description" content="Descarga MP3 y MP4 de sitios compatibles con yt-dlp. Una URL basta para una playlist completa. Gratis, de código abierto, sin cuentas. Windows, Linux y Android.">
+  <link rel="icon" type="image/png" href="zownload-icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="skip">Saltar al contenido</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="zownload">
+        <img class="brand-logo" src="zownload-icon.png" alt="Zownload" width="28" height="28">
+        <span class="brand-name">zownload</span>
+      </a>
+      <nav class="site-nav" aria-label="Principal">
+        <a href="#caracteristicas" data-i18n="nav.features">Características</a>
+        <a href="#como-funciona" data-i18n="nav.how">Cómo funciona</a>
+        <a href="#descargas" data-i18n="nav.downloads">Descargas</a>
+      </nav>
+      <div class="header-actions">
+        <a class="gh-link" href="https://github.com/zahidzta/zownload_application">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+            <path d="M12 2.5A9.5 9.5 0 0 0 9 21c.5.1.7-.2.7-.5v-1.7c-2.9.6-3.5-1.2-3.5-1.2-.5-1.2-1.2-1.5-1.2-1.5-.9-.7.1-.7.1-.7 1.1.1 1.6 1.1 1.6 1.1.9 1.6 2.5 1.2 3.1.9.1-.7.4-1.2.7-1.4-2.4-.3-4.9-1.2-4.9-5.3 0-1.2.4-2.1 1.1-2.9-.1-.3-.5-1.4.1-2.9 0 0 .9-.3 3 1.1a10.5 10.5 0 0 1 5.5 0c2.1-1.4 3-1.1 3-1.1.6 1.5.2 2.6.1 2.9.7.8 1.1 1.7 1.1 2.9 0 4.1-2.5 5-4.9 5.3.4.3.7.9.7 1.9v2.8c0 .3.2.6.7.5A9.5 9.5 0 0 0 12 2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+        <button id="lang-toggle" type="button" class="lang-toggle" aria-pressed="false" aria-label="Cambiar a inglés" data-i18n-aria="lang.switch">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+            <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M3 12h18M12 3c2.5 2.5 3.7 5.5 3.7 9s-1.2 6.5-3.7 9c-2.5-2.5-3.7-5.5-3.7-9S9.5 5.5 12 3Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          </svg>
+          <span id="lang-code">ES</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- Héroe -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-glow" aria-hidden="true"></div>
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow" data-i18n="hero.eyebrow">Descargador de MP3 y MP4</p>
+          <h1 class="hero-title" id="hero-title">
+            <span data-i18n="hero.h1a">Pega un enlace.</span>
+            <em data-i18n-html="hero.h1b"><strong>Zownload</strong> hace el resto.</em>
+          </h1>
+          <p class="hero-sub" data-i18n="hero.sub">MP3 o MP4 desde sitios compatibles con yt-dlp. Una sola URL basta para descargar una playlist completa. Gratis, de código abierto, sin cuentas.</p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#descargas">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                <path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19.5h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span data-i18n="hero.cta">Descargar Zownload</span>
+            </a>
+            <a class="btn btn-secondary" href="https://github.com/zahidzta/zownload_application">
+              <span data-i18n="hero.code">Ver el código</span>
+            </a>
+          </div>
+          <ul class="hero-platforms" aria-label="Plataformas compatibles" data-i18n-aria="hero.platformsLabel">
+            <li class="hero-platform-item">
+              <span class="hero-platform-dot" aria-hidden="true"></span>
+              <span>Windows</span>
+            </li>
+            <li class="hero-platform-item">
+              <span class="hero-platform-dot" aria-hidden="true"></span>
+              <span>Linux</span>
+            </li>
+            <li class="hero-platform-item">
+              <span class="hero-platform-dot" aria-hidden="true"></span>
+              <span>Android</span>
+            </li>
+            <li class="hero-platform-item hero-platform-soon">
+              <span>CLI</span>
+              <span class="platform-soon-tag" data-i18n="platforms.soon">Próximamente</span>
+            </li>
+          </ul>
+        </div>
+
+        <div class="hero-demo reveal">
+          <div class="demo-card" aria-label="Demo interactiva de zownload">
+            <div class="demo-bar">
+              <img class="brand-logo" src="zownload-icon.png" alt="Zownload" width="20" height="20">
+              <span class="demo-bar-name">zownload</span>
+              <span class="demo-bar-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+            </div>
+
+            <div class="demo-body">
+              <h2 class="demo-title" data-i18n="demo.title">Descargar</h2>
+
+              <div id="demo-input">
+                <div class="demo-field">
+                  <label for="demo-url" data-i18n="demo.urlLabel">Introduce la URL</label>
+                  <input id="demo-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://youtu.be/aVOyQNNmw-A" value="https://youtu.be/aVOyQNNmw-A">
+                  <p id="demo-error" class="demo-error" hidden data-i18n="demo.errorEmpty">Introduce una URL.</p>
+                </div>
+                <fieldset class="demo-format">
+                  <legend data-i18n="demo.formatLabel">Formato</legend>
+                  <div class="format-options">
+                    <label class="format-option">
+                      <input type="radio" name="demo-format" value="mp3" checked>
+                      <span data-i18n="demo.mp3">MP3 (Audio)</span>
+                    </label>
+                    <label class="format-option">
+                      <input type="radio" name="demo-format" value="mp4">
+                      <span data-i18n="demo.mp4">MP4 (Video)</span>
+                    </label>
+                  </div>
+                </fieldset>
+                <button id="demo-convert" type="button" class="btn btn-primary btn-block">
+                  <span id="demo-convert-label" data-i18n="demo.convert">Convertir</span>
+                  <span id="demo-spinner" class="spinner" hidden aria-hidden="true"></span>
+                </button>
+              </div>
+
+              <div id="demo-preview" hidden>
+                <div class="preview-media">
+                  <div class="preview-thumb-wrap">
+                    <svg class="preview-thumb" viewBox="0 0 320 180" aria-hidden="true">
+                      <rect width="320" height="180" fill="#171717"/>
+                      <rect x="0" y="0" width="320" height="180" fill="none" stroke="#262626"/>
+                      <path d="M0 172h320" stroke="#262626"/>
+                      <circle cx="160" cy="86" r="30" fill="rgba(21,93,252,0.35)" stroke="#50a2ff" stroke-width="1.5"/>
+                      <path d="M151 72l22 14-22 14Z" fill="#f5f5f5"/>
+                    </svg>
+                    <img id="demo-thumb-img" class="preview-thumb-img" alt="" hidden>
+                  </div>
+                  <div class="preview-info">
+                    <h3 class="preview-title" id="demo-preview-title">Caldo de ratas</h3>
+                    <dl class="preview-meta">
+                      <div><dt data-i18n="demo.author">Autor</dt><dd id="demo-preview-author">David Esparza El R12</dd></div>
+                      <div><dt data-i18n="demo.duration">Duración</dt><dd id="demo-preview-duration">2:48</dd></div>
+                      <div><dt data-i18n="demo.site">Sitio</dt><dd id="demo-preview-site">YouTube</dd></div>
+                    </dl>
+                  </div>
+                </div>
+                <div class="demo-field">
+                  <label for="demo-quality" data-i18n="demo.quality">Calidad</label>
+                  <select id="demo-quality"></select>
+                  <p class="quality-hint" id="demo-quality-hint" data-i18n="demo.max">Máximo solicitado</p>
+                </div>
+                <div class="preview-actions">
+                  <a class="btn btn-primary" href="#descargas">
+                    <span data-i18n="demo.download">Descargar</span>
+                  </a>
+                  <button id="demo-back" type="button" class="btn btn-secondary">
+                    <span data-i18n="demo.back">Volver</span>
+                  </button>
+                </div>
+              </div>
+
+              <div id="demo-status" class="sr-only" role="status"></div>
+            </div>
+          </div>
+          <p class="demo-caption" data-i18n="demo.caption">Demo interactiva de la interfaz real.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Características -->
+    <section class="section" id="caracteristicas" aria-labelledby="features-title">
+      <div class="container">
+        <p class="eyebrow" data-i18n="features.eyebrow">Qué incluye</p>
+        <h2 class="section-title" id="features-title" data-i18n="features.title">Hecho para descargar sin fricción</h2>
+        <ul class="feature-list">
+          <li class="reveal">
+            <span class="feature-num" aria-hidden="true">01</span>
+            <div>
+              <h3 data-i18n="features.f1.t">Playlists completas</h3>
+              <p data-i18n="features.f1.d">Una sola URL descarga la lista entera, una tras otra.</p>
+            </div>
+          </li>
+          <li class="reveal">
+            <span class="feature-num" aria-hidden="true">02</span>
+            <div>
+              <h3 data-i18n="features.f2.t">Cola con control total</h3>
+              <p data-i18n="features.f2.d">Pausa, continúa o cancela. Progreso visible por elemento.</p>
+            </div>
+          </li>
+          <li class="reveal">
+            <span class="feature-num" aria-hidden="true">03</span>
+            <div>
+              <h3 data-i18n="features.f3.t">Historial con redescarga</h3>
+              <p data-i18n="features.f3.d">Vuelve a descargar cualquier cosa con un clic.</p>
+            </div>
+          </li>
+          <li class="reveal">
+            <span class="feature-num" aria-hidden="true">04</span>
+            <div>
+              <h3 data-i18n="features.f4.t">Metadatos y carátulas</h3>
+              <p data-i18n="features.f4.d">Título, autor, miniatura y álbum incrustados en cada archivo.</p>
+            </div>
+          </li>
+          <li class="reveal">
+            <span class="feature-num" aria-hidden="true">05</span>
+            <div>
+              <h3 data-i18n="features.f5.t">ZIP o archivo por archivo</h3>
+              <p data-i18n="features.f5.d">Playlists empaquetadas en un .zip o descargadas individualmente.</p>
+            </div>
+          </li>
+          <li class="reveal">
+            <span class="feature-num" aria-hidden="true">06</span>
+            <div>
+              <h3 data-i18n="features.f6.t">Motor local, sin servidores</h3>
+              <p data-i18n="features.f6.d">yt-dlp y ffmpeg viven en tu equipo. Nada pasa por cuentas ni nubes.</p>
+            </div>
+          </li>
+          <li class="reveal">
+            <span class="feature-num" aria-hidden="true">07</span>
+            <div>
+              <h3 data-i18n="features.f7.t">Inglés y español</h3>
+              <p data-i18n="features.f7.d">Toda la interfaz en tu idioma.</p>
+            </div>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Cómo funciona -->
+    <section class="section" id="como-funciona" aria-labelledby="steps-title">
+      <div class="container">
+        <p class="eyebrow" data-i18n="steps.eyebrow">Cómo funciona</p>
+        <h2 class="section-title" id="steps-title" data-i18n="steps.title">Tres pasos</h2>
+        <ol class="steps">
+          <li class="reveal">
+            <span class="step-num" aria-hidden="true">1</span>
+            <h3 data-i18n="steps.s1.t">Pega la URL</h3>
+            <p data-i18n="steps.s1.d">De un video o de una playlist, de cualquier sitio compatible.</p>
+          </li>
+          <li class="reveal">
+            <span class="step-num" aria-hidden="true">2</span>
+            <h3 data-i18n="steps.s2.t">Elige el formato</h3>
+            <p data-i18n="steps.s2.d">MP3 o MP4, y la calidad que prefieras.</p>
+          </li>
+          <li class="reveal">
+            <span class="step-num" aria-hidden="true">3</span>
+            <h3 data-i18n="steps.s3.t">Descarga</h3>
+            <p data-i18n="steps.s3.d">Zownload gestiona la cola, los metadatos y el archivo final.</p>
+          </li>
+        </ol>
+
+        <figure class="app-showcase reveal">
+          <div class="app-showcase-frame">
+            <div class="app-showcase-bar" aria-hidden="true">
+              <div class="app-showcase-brand">
+                <img class="brand-logo" src="zownload-icon.png" alt="" width="18" height="18" decoding="async">
+                <span>Zownload</span>
+              </div>
+              <span class="app-showcase-badge" data-i18n="steps.showcaseBadge">En acción</span>
+            </div>
+            <img
+              class="app-showcase-media"
+              src="test.gif"
+              alt="Vista previa de Zownload descargando contenido paso a paso"
+              data-i18n-alt="steps.showcaseAlt"
+              width="1920"
+              height="1080"
+              loading="lazy"
+              decoding="async"
+            >
+          </div>
+          <figcaption class="app-showcase-caption" data-i18n="steps.showcaseCaption">
+            Flujo real de uso: analiza un enlace, elige formato y descarga en segundos.
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Descargas -->
+    <section class="section" id="descargas" aria-labelledby="downloads-title">
+      <div class="container">
+        <p class="eyebrow" data-i18n="downloads.eyebrow">Descargas</p>
+        <h2 class="section-title" id="downloads-title" data-i18n="downloads.title">Descargar Zownload</h2>
+        <p class="section-sub" data-i18n="downloads.sub">Distribuido oficialmente a través de GitHub Releases (v1.0.0). Descarga directa en un clic o abre la guía visual de instalación.</p>
+
+        <div class="platforms platforms-primary">
+          <!-- Windows -->
+          <div class="platform reveal" id="platform-win">
+            <span class="platform-badge" hidden data-i18n="downloads.os">Tu sistema</span>
+            <div class="platform-head">
+              <span class="platform-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none">
+                  <path d="M4 5.5h7v7h-7v-7ZM13 5.5h7v7h-7v-7ZM4 13.5h7v7h-7v-7ZM13 13.5h7v7h-7v-7Z" fill="currentColor"/>
+                </svg>
+              </span>
+              <div>
+                <h3 data-i18n="downloads.win.name">Windows</h3>
+                <p class="platform-note" data-i18n="downloads.win.note">x64 · v1.0.0</p>
+              </div>
+            </div>
+            <div class="installer-list">
+              <div class="installer-row">
+                <a class="btn btn-primary btn-block installer-dl" href="https://github.com/zahidzta/zownload_application/releases/download/app-v1.0.0/Zownload_1.0.0_x64-setup.exe" download>
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                    <path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19.5h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                  <span class="installer-name">.exe</span>
+                  <span class="installer-tag">NSIS</span>
+                </a>
+                <button type="button" class="guide-btn" data-guide="exe" aria-haspopup="dialog">
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                    <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/>
+                    <path d="M10 8.8 15.5 12 10 15.2V8.8Z" fill="currentColor"/>
+                  </svg>
+                  <span data-i18n="downloads.guide">Ver tutorial</span>
+                </button>
+              </div>
+              <div class="installer-row">
+                <a class="btn btn-secondary btn-block installer-dl" href="https://github.com/zahidzta/zownload_application/releases/download/app-v1.0.0/Zownload_1.0.0_x64_en-US.msi" download>
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                    <path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19.5h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                  <span class="installer-name">.msi</span>
+                  <span class="installer-tag">WiX</span>
+                </a>
+                <button type="button" class="guide-btn" data-guide="msi" aria-haspopup="dialog">
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                    <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/>
+                    <path d="M10 8.8 15.5 12 10 15.2V8.8Z" fill="currentColor"/>
+                  </svg>
+                  <span data-i18n="downloads.guide">Ver tutorial</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Linux -->
+          <div class="platform reveal" id="platform-linux">
+            <span class="platform-badge" hidden data-i18n="downloads.os">Tu sistema</span>
+            <div class="platform-head">
+              <span class="platform-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none">
+                  <path d="M12 3c1.6 0 3 1.6 4.1 3.6 1.6 2.8 2.9 5.2 2.9 7.9 0 3.9-2.9 6.5-7 6.5s-7-2.6-7-6.5c0-2.7 1.3-5.1 2.9-7.9C9 4.6 10.4 3 12 3Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                  <path d="M9.5 14.5c.4 3 1.5 4.4 2.5 4.4s2.1-1.4 2.5-4.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                  <path d="M10.4 8.6v1M13.6 8.6v1M10.4 11.4l1.6-1.1 1.6 1.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </span>
+              <div>
+                <h3 data-i18n="downloads.linux.name">Linux</h3>
+                <p class="platform-note" data-i18n="downloads.linux.note">x64 · v1.0.0</p>
+              </div>
+            </div>
+            <div class="installer-list">
+              <div class="installer-row">
+                <a class="btn btn-primary btn-block installer-dl" href="https://github.com/zahidzta/zownload_application/releases/download/app-v1.0.0/Zownload_1.0.0_amd64.AppImage" download>
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                    <path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19.5h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                  <span class="installer-name">.AppImage</span>
+                  <span class="installer-tag" data-i18n="downloads.linux.portable">Portable</span>
+                </a>
+                <button type="button" class="guide-btn" data-guide="appimage" aria-haspopup="dialog">
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                    <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/>
+                    <path d="M10 8.8 15.5 12 10 15.2V8.8Z" fill="currentColor"/>
+                  </svg>
+                  <span data-i18n="downloads.guide">Ver tutorial</span>
+                </button>
+              </div>
+              <div class="installer-row">
+                <a class="btn btn-secondary btn-block installer-dl" href="https://github.com/zahidzta/zownload_application/releases/download/app-v1.0.0/Zownload_1.0.0_amd64.deb" download>
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                    <path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19.5h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                  <span class="installer-name">.deb</span>
+                  <span class="installer-tag">Debian / Ubuntu</span>
+                </a>
+                <button type="button" class="guide-btn" data-guide="deb" aria-haspopup="dialog">
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                    <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/>
+                    <path d="M10 8.8 15.5 12 10 15.2V8.8Z" fill="currentColor"/>
+                  </svg>
+                  <span data-i18n="downloads.guide">Ver tutorial</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Android -->
+          <div class="platform reveal" id="platform-android">
+            <span class="platform-badge" hidden data-i18n="downloads.os">Tu sistema</span>
+            <div class="platform-head">
+              <span class="platform-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none">
+                  <path d="M6 9.5a6 6 0 0 1 12 0v6a6 6 0 0 1-12 0v-6Z" stroke="currentColor" stroke-width="1.6"/>
+                  <path d="M8.6 4.2 10 5.8M15.4 4.2 14 5.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                  <circle cx="9.4" cy="12" r="0.9" fill="currentColor"/>
+                  <circle cx="14.6" cy="12" r="0.9" fill="currentColor"/>
+                </svg>
+              </span>
+              <div>
+                <h3 data-i18n="downloads.android.name">Android</h3>
+                <p class="platform-note" data-i18n="downloads.android.note">arm64-v8a · v1.0.0</p>
+              </div>
+            </div>
+            <p class="platform-desc" data-i18n="downloads.android.desc">Descarga directa del paquete APK para dispositivos Android ARM64.</p>
+            <div class="installer-list">
+              <div class="installer-row">
+                <a class="btn btn-primary btn-block installer-dl" href="https://github.com/zahidzta/zownload_application/releases/download/app-v1.0.0/Zownload_1.0.0_arm64-v8a.apk" download>
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                    <path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19.5h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                  <span class="installer-name">.apk</span>
+                  <span class="installer-tag">arm64-v8a</span>
+                </a>
+                <button type="button" class="guide-btn" data-guide="apk" aria-haspopup="dialog">
+                  <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                    <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.7"/>
+                    <path d="M10 8.8 15.5 12 10 15.2V8.8Z" fill="currentColor"/>
+                  </svg>
+                  <span data-i18n="downloads.guide">Ver tutorial</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="platforms platforms-secondary">
+          <!-- macOS -->
+          <div class="platform platform-collab reveal" id="platform-mac">
+            <span class="platform-badge badge-collab" data-i18n="downloads.mac.badge">Colabora</span>
+            <div class="platform-head">
+              <span class="platform-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none">
+                  <path d="M12 20.5c1.4 0 2.6 1 3.8 1 2.9 0 5.7-7.6 5.7-11.6A4.6 4.6 0 0 0 16.7 5c-2.1 0-3.8 1.4-4.7 1.9C11.1 6.4 9.4 5 7.3 5A4.6 4.6 0 0 0 2.5 9.9C2.5 13.9 5.3 21.5 8.2 21.5c1.2 0 2.4-1 3.8-1Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+                  <path d="M10 2.5c1 .5 1.9 1.9 1.9 4.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+                </svg>
+              </span>
+              <div>
+                <h3 data-i18n="downloads.mac.name">macOS</h3>
+                <p class="platform-note" data-i18n="downloads.mac.note">Apple Silicon · Intel</p>
+              </div>
+            </div>
+            <p class="platform-desc" data-i18n="downloads.mac.desc">¿Usas Mac? Buscamos colaboradores para compilar, probar y validar la versión de macOS. ¡Toda ayuda es bienvenida!</p>
+            <a class="btn btn-secondary btn-block" href="https://github.com/zahidzta/zownload_application#contributing" target="_blank" rel="noopener noreferrer">
+              <span data-i18n="downloads.mac.btn">Colaborar en GitHub</span>
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+                <path d="M7 17 17 7m0 0H9m8 0v8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </a>
+          </div>
+
+          <!-- CLI -->
+          <div class="platform platform-soon reveal" id="platform-cli">
+            <span class="platform-badge badge-muted" data-i18n="downloads.cli.badge">Próximamente</span>
+            <div class="platform-head">
+              <span class="platform-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none">
+                  <rect x="3" y="4.5" width="18" height="15" rx="2.5" stroke="currentColor" stroke-width="1.6"/>
+                  <path d="m7.5 10 3 2.5-3 2.5M12.5 15h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </span>
+              <div>
+                <h3 data-i18n="downloads.cli.name">CLI (Terminal)</h3>
+                <p class="platform-note" data-i18n="downloads.cli.note">Línea de comandos · Multiplataforma</p>
+              </div>
+            </div>
+            <p class="platform-desc" data-i18n="downloads.cli.desc">El mismo motor local de Zownload directamente en tu terminal, pensado para scripts y flujos rápidos.</p>
+            <span class="btn btn-disabled btn-block" aria-disabled="true" data-i18n="downloads.cli.btn">Disponible pronto</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Confianza -->
+    <section class="trust" aria-labelledby="trust-title">
+      <div class="container trust-inner">
+        <div class="trust-copy">
+          <h2 class="trust-title" id="trust-title" data-i18n="trust.text">Tu equipo hace el trabajo. Nada sale de él.</h2>
+          <p class="trust-sub" data-i18n="trust.sub">El motor yt-dlp + ffmpeg se ejecuta localmente. Sin servidores, sin cuentas, sin seguimiento.</p>
+        </div>
+        <a class="btn btn-secondary" href="https://github.com/zahidzta/zownload_application">
+          <span data-i18n="trust.link">Leer el código</span>
+        </a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <a class="brand" href="#top" aria-label="zownload">
+        <img class="brand-logo" src="zownload-icon.png" alt="Zownload" width="28" height="28">
+        <span class="brand-name">zownload</span>
+      </a>
+      <p class="footer-made" data-i18n="footer.made">Hecho con Tauri, React, TypeScript y Rust</p>
+      <p class="footer-license">
+        <a href="https://github.com/zahidzta/zownload_application/blob/main/LICENSE">GPL-3.0-or-later</a>
+        <span aria-hidden="true">·</span>
+        <span>© 2026 zahidzta</span>
+      </p>
+      <a class="footer-link" href="https://github.com/zahidzta/zownload_application/releases" data-i18n="footer.releases">GitHub Releases</a>
+    </div>
+  </footer>
+
+  <!-- Visor de tutoriales de instalación (bajo demanda) -->
+  <div id="guide-modal" class="guide-modal" role="dialog" aria-modal="true" aria-labelledby="guide-modal-title" aria-describedby="guide-modal-hint" hidden>
+    <div class="guide-backdrop" data-guide-close></div>
+    <div class="guide-dialog" tabindex="-1">
+      <div class="guide-header">
+        <div class="guide-heading">
+          <p class="guide-kicker" id="guide-modal-platform"></p>
+          <h3 class="guide-title" id="guide-modal-title"></h3>
+        </div>
+        <button id="guide-close" type="button" class="guide-close" data-guide-close aria-label="Cerrar" data-i18n-aria="guide.close">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+            <path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+      <div class="guide-stage">
+        <div class="guide-loading" id="guide-loading" hidden>
+          <span class="spinner" aria-hidden="true"></span>
+        </div>
+        <img id="guide-img" alt="">
+      </div>
+      <div class="guide-footer">
+        <p class="guide-hint" id="guide-modal-hint"></p>
+        <a id="guide-modal-dl" class="btn btn-primary guide-dl" href="https://github.com/zahidzta/zownload_application/releases" download>
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none">
+            <path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19.5h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span id="guide-modal-dl-label"></span>
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
