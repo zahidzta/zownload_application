@@ -1,16 +1,39 @@
+![Zownload banner](docs/readme/zownload_banner.png)
+
 # Zownload
 
-Zownload is a local, zero-telemetry MP3 and MP4 downloader built with **Tauri 2**, **React**, **TypeScript**, and **Rust**, powered by bundled **yt-dlp**, **FFmpeg**, and **QuickJS**. Paste a video or playlist URL, pick MP3 or MP4, and download in one click with no terminal or extra dependencies.
+Zownload is a simple, local, zero-telemetry app to download videos and audio as **MP3** or **MP4**. Just paste a link to a video or playlist, choose your format, and download in one click—no extra setup or external tools required.
 
-**Supported v1 platforms:** **Windows x64**, **Linux x64**, and **Android (`arm64-v8a`)**.
+![Zownload in action](docs/readme/test.gif)
 
-**Deferred / excluded:** **macOS** is deferred post-v1 (no Mac testing hardware available for v1 validation); **iOS** is excluded.
+## Supported platforms
 
-**Official distribution:** Zownload is distributed exclusively through [GitHub Releases](https://github.com/zahidzta/zownload_application/releases) (`app-v<version>`).
+- **Supported:** Windows, Linux, and Android.
+- **macOS:** No build is available yet (deferred post-v1 due to lack of Mac hardware for testing). If you would like to help create and validate a macOS release, see [Contributing](#contributing).
+- **iOS:** Excluded.
 
-![Zownload desktop interface](docs/design/desktop/main-input.png)
+## Supported sites
 
-## Supported platforms and installation
+Zownload supports hundreds of sites, including:
+
+- YouTube & YouTube Music
+- YouTube Music
+- Instagram
+- X (Twitter)
+- Twitch
+- Facebook
+- Bandcamp
+- Dailymotion
+- ...and many more supported by `yt-dlp`.
+
+## Download
+
+- **Official download page:** [Download Zownload](https://YOUR-LANDING-PAGE-URL) *(replace with your landing page link)*
+- **GitHub Releases:** [All releases](https://github.com/zahidzta/zownload_application/releases) (`app-v<version>`)
+
+> **Coming soon:** A terminal (CLI) version of Zownload is on the way.
+
+## Installation
 
 ### Windows x64 (Windows 10 1803+ / Windows 11)
 
@@ -47,21 +70,25 @@ Download the single **`Zownload_<version>_arm64-v8a.apk`** from [GitHub Releases
 - **Same-keystore upgrade rule:** All official release APKs are signed with the same release certificate (`SHA-256: b2260319c0cad655bc1e13646005569966ba28ef307c685182fecdd85ab1d86b`). In-place updates fail if you mix builds signed with a different key.
 - **App updates:** In Settings (and at most once every 24 hours), Zownload checks GitHub Releases and shows **Download new APK** (**Descargar nuevo APK**) when a newer stable release is available, opening the verified `https://` APK link in your browser.
 
-### macOS (deferred post-v1)
+## Contributing
 
-macOS builds (`.dmg` / `.app.tar.gz`) are **deferred post-v1** because no Mac testing hardware is currently available to validate installation and updates. Dormant macOS build scripts remain in the repository for future work.
+Contributions are welcome—especially if you have a Mac and want to help build, test, and validate a **macOS** release.
+
+- Build environment and pinned versions: [docs/toolchain.md](docs/toolchain.md)
+- Engine build recipes: [docs/engine-builds.md](docs/engine-builds.md)
+- macOS packaging scripts: `scripts/macos-release/`
 
 ## Privacy and legal notice
 
-- **Zero telemetry:** Zownload sends zero analytics, crash reports, or usage telemetry. Your download history, settings, queue database, and redacted diagnostic logs stay locally on your device.
-- **Copyright and terms of service:** Respect copyright law and each website's terms of service when downloading media. Users are responsible for ensuring their downloads comply with applicable laws and site terms.
+- **Zero telemetry:** Zownload collects no analytics, crash reports, or usage data. Everything stays locally on your device.
+- **Copyright and terms of service:** Respect copyright law and each website's terms of service when downloading media.
 
 ## License, third-party notices, and compliance releases
 
-- **License:** Zownload source code (from task `0C-01B` onward) is licensed under **GPL-3.0-or-later**; see [LICENSE](LICENSE). Earlier MIT-licensed commits remain under MIT for recipients of those versions.
-- **Third-party notices and build recipes:** See [docs/THIRD-PARTY-NOTICES.md](docs/THIRD-PARTY-NOTICES.md), [docs/engine-sources.md](docs/engine-sources.md), and [docs/engine-builds.md](docs/engine-builds.md) for bundled components (`yt-dlp`, `yt-dlp-ejs`, `FFmpeg`, `LAME`, `zlib`, `QuickJS`, `CPython`), transitive dependency audits (`npm`, `Cargo`, `Android`), and Microsoft runtime notes.
-- **Dedicated compliance releases:** Every app release `app-v<version>` keeps strictly to the 10 v1 app assets and links to a matching compliance release **`compliance-v<version>`** on [GitHub Releases](https://github.com/zahidzta/zownload_application/releases) containing verbatim notices, build/relinking recipes, corresponding source archives, and `SHA256SUMS.txt`.
+- **License:** Zownload is licensed under **GPL-3.0-or-later**; see [LICENSE](LICENSE).
+- **Third-party notices and build recipes:** See [docs/THIRD-PARTY-NOTICES.md](docs/THIRD-PARTY-NOTICES.md), [docs/engine-sources.md](docs/engine-sources.md), and [docs/engine-builds.md](docs/engine-builds.md) for bundled components (`yt-dlp`, `yt-dlp-ejs`, `FFmpeg`, `LAME`, `zlib`, `QuickJS`, `CPython`) and dependency audits.
+- **Compliance releases:** Each release `app-v<version>` has a matching **`compliance-v<version>`** release on [GitHub Releases](https://github.com/zahidzta/zownload_application/releases) with full notices, build recipes, corresponding source archives, and `SHA256SUMS.txt`.
 
-## Support and troubleshooting
+## Support
 
-For local log file paths, redaction details, and platform troubleshooting, see [docs/SUPPORT.md](docs/SUPPORT.md).
+For troubleshooting and log locations, see [docs/SUPPORT.md](docs/SUPPORT.md).
