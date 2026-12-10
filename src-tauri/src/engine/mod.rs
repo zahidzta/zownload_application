@@ -18,6 +18,7 @@ pub mod analysis;
 pub mod process;
 pub mod queue;
 pub mod single;
+pub(crate) mod site_fallbacks;
 pub mod updater;
 pub mod zip_output;
 

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 zahidzta
 
-import { memo, useId } from 'react'
+import { memo, useId, useState } from 'react'
 import { useStore } from 'zustand'
 import type { AnalyzeResult, Format, Quality } from '../../shared/contract'
 import { t, type Locale } from '../i18n'
+import { formatApproximateBytes } from '../utils/formatSize'
 import type { DownloadFlowStore } from './InputCard'
 
 type SingleResult = Extract<AnalyzeResult, { kind: 'single' }>
@@ -29,10 +30,8 @@ function estimatedSize(result: SingleResult, format: Format, quality: Quality, l
       ? estimate.quality.bitrate === quality.bitrate
       : estimate.quality.type === 'video' && quality.type === 'video' && estimate.quality.height === quality.height),
   )
-  if (!match || !Number.isFinite(match.estimatedBytes) || match.estimatedBytes <= 0) return null
-  const amount = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
-    .format(match.estimatedBytes / 1_000_000)
-  return `~${amount} MB`
+  if (!match) return null
+  return formatApproximateBytes(match.estimatedBytes, locale)
 }
 
 export const SinglePreview = memo(function SinglePreview({ locale, result, flowStore }: SinglePreviewProps) {
@@ -44,6 +43,8 @@ export const SinglePreview = memo(function SinglePreview({ locale, result, flowS
   const enqueue = useStore(flowStore, (state) => state.enqueue)
   const titleId = useId()
   const qualityId = useId()
+  const [failedThumbnail, setFailedThumbnail] = useState<string | null>(null)
+  const thumbnailUrl = result.thumbnail && failedThumbnail !== result.thumbnail ? result.thumbnail : null
   const qualities: Quality[] = format === 'mp3'
     ? result.audioOutputBitrates.map((bitrate) => ({ type: 'audio', bitrate }))
     : result.videoHeights.map((height) => ({ type: 'video', height }))
@@ -65,8 +66,8 @@ export const SinglePreview = memo(function SinglePreview({ locale, result, flowS
       </button>
       <section aria-labelledby={titleId} className="min-w-0 overflow-hidden rounded-card border border-border bg-field">
         <div className="flex min-w-0 gap-5 p-5 lg:gap-4 lg:p-4">
-          {result.thumbnail ? (
-            <img src={result.thumbnail} alt="" referrerPolicy="no-referrer" className="size-[5.75rem] shrink-0 rounded-control bg-canvas object-cover lg:size-[5.25rem]" />
+          {thumbnailUrl ? (
+            <img src={thumbnailUrl} alt="" referrerPolicy="no-referrer" onError={() => setFailedThumbnail(thumbnailUrl)} className="size-[5.75rem] shrink-0 rounded-control bg-canvas object-cover lg:size-[5.25rem]" />
           ) : (
             <div role="img" aria-label={t(locale, 'download.thumbnailUnavailable')}
               className="flex size-[5.75rem] shrink-0 items-center justify-center rounded-control bg-canvas p-2 text-center text-small text-text-muted lg:size-[5.25rem]">

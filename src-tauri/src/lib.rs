@@ -566,6 +566,7 @@ mod tests {
             site: "Example".into(),
             item_count: 1,
             item_titles: vec!["One".into()],
+            estimates: None,
         };
         let snapshot = playlist::PlaylistSnapshot {
             entries: vec![playlist::PlaylistEntry {

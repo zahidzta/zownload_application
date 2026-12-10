@@ -303,6 +303,232 @@ class EngineRunnerOpt10Tests(unittest.TestCase):
             self.assertEqual(res_expired["bytes"], len(b"fresh-media"))
             self.assertEqual(calls, [f"extract:True:{url}"])
 
+    def test_youtube_playlist_thumbnail_skips_unverified_s_p_maxres(self) -> None:
+        info = {
+            "thumbnails": [
+                {"url": "https://i9.ytimg.com/s_p/OLAK5uy_abc/mqdefault.jpg?sqp=1&rs=1"},
+                {"url": "https://i9.ytimg.com/s_p/OLAK5uy_abc/sddefault.jpg?sqp=1&rs=1"},
+                {"url": "https://i9.ytimg.com/s_p/OLAK5uy_abc/maxresdefault.jpg"},
+                {"url": "https://i.ytimg.com/vi/xyz/no_thumbnail.jpg"},
+            ]
+        }
+        self.assertEqual(
+            engine_runner.pick_thumbnail(info),
+            "https://i9.ytimg.com/s_p/OLAK5uy_abc/sddefault.jpg?sqp=1&rs=1",
+        )
+
+    def test_drm_error_maps_to_private_or_restricted(self) -> None:
+        self.assertEqual(
+            engine_runner.error_code(RuntimeError("ERROR: [soundcloud] 1: This video is DRM protected"), False),
+            "private_or_restricted",
+        )
+
+    def test_vimeo_and_reddit_fallbacks(self) -> None:
+        vimeo_target = engine_runner._resolve_site_fallback(
+            "https://vimeo.com/freewill/jazzinfernal?share=copy",
+            "ERROR: [vimeo] 1246752032: The web client only works when logged-in.",
+        )
+        self.assertIsNotNone(vimeo_target)
+        assert vimeo_target is not None
+        self.assertEqual(vimeo_target["url"], "https://player.vimeo.com/video/1246752032")
+        self.assertEqual(vimeo_target["referer"], "https://vimeo.com/")
+
+        responses = {
+            "https://www.reddit.com/mediaembed/1wey3kx": (
+                "https://www.reddit.com/mediaembed/1wey3kx",
+                '<source src="https://v.redd.it/zm3d8lt9w7ph1/DASHPlaylist.mpd?a=1&amp;v=1">',
+            ),
+            "https://www.reddit.com/oembed?url=https://www.reddit.com/r/WhoFeedsWhoHere/comments/1wey3kx/": (
+                "https://www.reddit.com/oembed",
+                json.dumps({
+                    "title": "Some pretty decent beatboxing",
+                    "author_name": "Right_in_the_Crux",
+                    "html": '<a href="https://www.reddit.com/r/WhoFeedsWhoHere/comments/1wey3kx/some_pretty_decent_beatboxing/">post</a>',
+                }),
+            ),
+            "https://embed.reddit.com/r/WhoFeedsWhoHere/comments/1wey3kx/some_pretty_decent_beatboxing/": (
+                "https://embed.reddit.com/r/WhoFeedsWhoHere/comments/1wey3kx/some_pretty_decent_beatboxing/",
+                '<shreddit-player poster="https://external-preview.redd.it/thumb.jpg?auto=webp&amp;s=1"></shreddit-player>',
+            ),
+            "https://v.redd.it/zm3d8lt9w7ph1/DASHPlaylist.mpd?a=1&v=1": (
+                "https://v.redd.it/zm3d8lt9w7ph1/DASHPlaylist.mpd?a=1&v=1",
+                '<MPD mediaPresentationDuration="PT32S"></MPD>',
+            ),
+        }
+
+        with mock.patch.object(
+            engine_runner,
+            "_fetch_text",
+            side_effect=lambda u, max_bytes=512 * 1024: responses.get(u),
+        ):
+            reddit_target = engine_runner._resolve_site_fallback(
+                "https://www.reddit.com/r/WhoFeedsWhoHere/s/FbdVxfrhpm",
+                "ERROR: [Reddit] 1wey3kx: Account authentication is required.",
+            )
+        self.assertIsNotNone(reddit_target)
+        assert reddit_target is not None
+        self.assertEqual(reddit_target["url"], "https://v.redd.it/zm3d8lt9w7ph1/DASHPlaylist.mpd?a=1&v=1")
+        self.assertEqual(reddit_target["title"], "Some pretty decent beatboxing")
+        self.assertEqual(reddit_target["author"], "Right_in_the_Crux")
+        self.assertEqual(reddit_target["thumbnail"], "https://external-preview.redd.it/thumb.jpg?auto=webp&s=1")
+        self.assertEqual(reddit_target["duration"], 32.0)
+
+    def test_progress_tracker_is_continuous_across_two_streams_and_wobble(self) -> None:
+        tracker = engine_runner.ProgressTracker()
+        requested = [
+            {"format_id": "137", "filesize": 8000},
+            {"format_id": "251", "filesize": 2000},
+        ]
+        events = [
+            {
+                "status": "downloading",
+                "downloaded_bytes": 4000,
+                "total_bytes": 8000,
+                "info_dict": {"format_id": "137", "requested_formats": requested},
+            },
+            {
+                "status": "finished",
+                "downloaded_bytes": 8000,
+                "total_bytes": 8000,
+                "info_dict": {"format_id": "137", "requested_formats": requested},
+            },
+            {
+                "status": "downloading",
+                "downloaded_bytes": 0,
+                "total_bytes": 2000,
+                "info_dict": {"format_id": "251", "requested_formats": requested},
+            },
+            {
+                "status": "downloading",
+                "downloaded_bytes": 1000,
+                "total_bytes": 2000,
+                "info_dict": {"format_id": "251", "requested_formats": requested},
+            },
+            {
+                "status": "finished",
+                "downloaded_bytes": 2000,
+                "total_bytes": 2000,
+                "info_dict": {"format_id": "251", "requested_formats": requested},
+            },
+        ]
+        results = [tracker.update(event) for event in events]
+        self.assertEqual([round(r["percent"], 2) for r in results], [40.0, 80.0, 80.0, 90.0, 100.0])
+        self.assertFalse(results[1]["status"] == "finished")
+        self.assertEqual(results[-1]["status"], "finished")
+        self.assertTrue(tracker.media_finished)
+
+        hls_tracker = engine_runner.ProgressTracker()
+        hls_requested = [{"format_id": "hls-v"}, {"format_id": "hls-a"}]
+        hls_updates = [
+            hls_tracker.update({
+                "status": "downloading",
+                "downloaded_bytes": 500,
+                "total_bytes_estimate": 1000,
+                "info_dict": {"format_id": "hls-v", "requested_formats": hls_requested},
+            }),
+            hls_tracker.update({
+                "status": "downloading",
+                "downloaded_bytes": 520,
+                "total_bytes_estimate": 2000,
+                "info_dict": {"format_id": "hls-v", "requested_formats": hls_requested},
+            }),
+            hls_tracker.update({
+                "status": "finished",
+                "downloaded_bytes": 2000,
+                "total_bytes": 2000,
+                "info_dict": {"format_id": "hls-v", "requested_formats": hls_requested},
+            }),
+            hls_tracker.update({
+                "status": "finished",
+                "downloaded_bytes": 500,
+                "total_bytes": 500,
+                "info_dict": {"format_id": "hls-a", "requested_formats": hls_requested},
+            }),
+        ]
+        self.assertEqual(
+            [round(item["percent"], 2) for item in hls_updates],
+            [42.5, 42.5, 85.0, 100.0],
+        )
+
+    def test_single_and_playlist_size_estimates(self) -> None:
+        formats = [
+            {"height": 720, "vcodec": "avc1", "acodec": "none", "filesize": 6_000_000},
+            {"height": 360, "vcodec": "avc1", "acodec": "mp4a", "filesize": 3_000_000},
+            {"vcodec": "none", "acodec": "mp4a", "filesize": 1_000_000},
+            {"height": 480, "vcodec": "avc1", "acodec": "none", "tbr": 800.0},
+        ]
+        single = engine_runner.compute_single_estimates(
+            formats,
+            duration_sec=100,
+            heights=[720, 480, 360],
+            audio_bitrates=[320, 128],
+        )
+        self.assertEqual(
+            single,
+            [
+                {"format": "mp3", "quality": {"type": "audio", "bitrate": 320}, "estimatedBytes": 4_000_000},
+                {"format": "mp3", "quality": {"type": "audio", "bitrate": 128}, "estimatedBytes": 1_600_000},
+                {"format": "mp4", "quality": {"type": "video", "height": 720}, "estimatedBytes": 7_000_000},
+                {"format": "mp4", "quality": {"type": "video", "height": 480}, "estimatedBytes": 11_000_000},
+                {"format": "mp4", "quality": {"type": "video", "height": 360}, "estimatedBytes": 3_000_000},
+            ],
+        )
+
+        playlist = engine_runner.compute_playlist_estimates(
+            [{"duration": 100.0}, {"duration": 200.0}],
+            item_count=3,
+            fallback_duration=None,
+        )
+        self.assertEqual(
+            playlist,
+            [
+                {"format": "mp3", "quality": {"type": "max"}, "estimatedBytes": 450 * 40_000},
+                {"format": "mp3", "quality": {"type": "min"}, "estimatedBytes": 450 * 16_000},
+                {"format": "mp4", "quality": {"type": "max"}, "estimatedBytes": 450 * 312_500},
+                {"format": "mp4", "quality": {"type": "min"}, "estimatedBytes": 450 * 31_250},
+            ],
+        )
+        self.assertIsNone(engine_runner.compute_playlist_estimates([{"title": "No dur"}], 1, None))
+
+    def test_youtube_analyze_sets_player_skip_js_while_other_sites_do_not(self) -> None:
+        seen_options: list[dict[str, object]] = []
+
+        class FakeYDL:
+            def __init__(self, opts: dict[str, object]) -> None:
+                seen_options.append(dict(opts))
+                self.cache = None
+
+            def __enter__(self) -> "FakeYDL":
+                return self
+
+            def __exit__(self, *args: object) -> None:
+                pass
+
+            def extract_info(self, url: str, download: bool = False) -> dict[str, object]:
+                return {
+                    "id": "x",
+                    "title": "Sample",
+                    "uploader": "Artist",
+                    "duration": 10,
+                    "extractor_key": "Youtube" if "youtu" in url else "Generic",
+                    "formats": [{"height": 360, "vcodec": "avc1", "acodec": "mp4a", "filesize": 1000}],
+                }
+
+        fake_yt_dlp = mock.MagicMock()
+        fake_yt_dlp.YoutubeDL = FakeYDL
+        req_base = {"ffmpegPath": "ffmpeg", "quickJsPath": "qjs"}
+
+        with (
+            mock.patch.dict(sys.modules, {"yt_dlp": fake_yt_dlp}),
+            mock.patch.object(engine_runner, "watch_cancel") as watch,
+        ):
+            watch.return_value = mock.MagicMock()
+            engine_runner.analyze({**req_base, "url": "https://www.youtube.com/watch?v=uW13KuRrg1g"}, "cancel")
+            engine_runner.analyze({**req_base, "url": "https://vimeo.com/12345"}, "cancel")
+
+        self.assertEqual(seen_options[0].get("extractor_args"), {"youtube": {"player_skip": ["js"]}})
+        self.assertNotIn("extractor_args", seen_options[1])
+
 
 if __name__ == "__main__":
     unittest.main()

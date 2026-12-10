@@ -1,13 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 zahidzta
 
-import { memo, useId } from 'react'
+import { memo, useId, useState } from 'react'
 import { useStore } from 'zustand'
-import type { AnalyzeResult, Quality } from '../../shared/contract'
+import type { AnalyzeResult, Format, Quality } from '../../shared/contract'
 import { t, type Locale } from '../i18n'
+import { formatApproximateBytes } from '../utils/formatSize'
 import type { DownloadFlowStore } from './InputCard'
 
 type PlaylistResult = Extract<AnalyzeResult, { kind: 'playlist' }>
+
+function estimatedPlaylistSize(
+  result: PlaylistResult,
+  format: Format,
+  qualityType: 'max' | 'min',
+  locale: Locale,
+): string | null {
+  const match = result.estimates?.find(
+    (estimate) => estimate.format === format && estimate.quality.type === qualityType,
+  )
+  return match ? formatApproximateBytes(match.estimatedBytes, locale) : null
+}
 
 interface PlaylistPreviewProps {
   locale: Locale
@@ -36,6 +49,8 @@ export const PlaylistPreview = memo(function PlaylistPreview({ locale, result, f
   const qualityId = useId()
   const listId = useId()
   const listHeadingId = useId()
+  const [failedThumbnail, setFailedThumbnail] = useState<string | null>(null)
+  const thumbnailUrl = result.thumbnail && failedThumbnail !== result.thumbnail ? result.thumbnail : null
   const countLabel = `${result.itemCount} ${t(locale, 'download.itemCount')}`
 
   return (
@@ -50,8 +65,8 @@ export const PlaylistPreview = memo(function PlaylistPreview({ locale, result, f
       <section aria-labelledby={titleId} className="min-w-0 rounded-card border border-border bg-card p-5 lg:p-4">
         <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,10.5rem)_minmax(0,1fr)] lg:gap-4">
           <div className="min-w-0 rounded-card border border-border bg-field p-5 text-center lg:p-3">
-            {result.thumbnail ? (
-              <img src={result.thumbnail} alt="" referrerPolicy="no-referrer" className="aspect-square w-full rounded-control bg-canvas object-contain" />
+            {thumbnailUrl ? (
+              <img src={thumbnailUrl} alt="" referrerPolicy="no-referrer" onError={() => setFailedThumbnail(thumbnailUrl)} className="aspect-square w-full rounded-control bg-canvas object-contain" />
             ) : (
               <div role="img" aria-label={t(locale, 'download.thumbnailUnavailable')}
                 className="flex aspect-square w-full items-center justify-center rounded-control bg-canvas p-4 text-small text-text-muted">
@@ -85,8 +100,18 @@ export const PlaylistPreview = memo(function PlaylistPreview({ locale, result, f
                   onChange={(event) => selectQuality({ type: event.target.value } as Quality)}
                   disabled={enqueuing}
                   className="min-h-11 w-full appearance-none rounded-control border border-border bg-field px-4 pr-10 text-body text-text-strong lg:px-3 lg:pr-9">
-                  <option value="max">{t(locale, 'download.maxQuality')}</option>
-                  <option value="min">{t(locale, 'download.minQuality')}</option>
+                  <option value="max">
+                    {(() => {
+                      const size = estimatedPlaylistSize(result, format, 'max', locale)
+                      return size ? `${t(locale, 'download.maxQuality')} · ${size}` : t(locale, 'download.maxQuality')
+                    })()}
+                  </option>
+                  <option value="min">
+                    {(() => {
+                      const size = estimatedPlaylistSize(result, format, 'min', locale)
+                      return size ? `${t(locale, 'download.minQuality')} · ${size}` : t(locale, 'download.minQuality')
+                    })()}
+                  </option>
                 </select>
                 <svg aria-hidden="true" viewBox="0 0 24 24" className="pointer-events-none absolute top-1/2 right-3 size-5 -translate-y-1/2 fill-none stroke-current stroke-2 text-text-strong">
                   <path d="m6 9 6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />

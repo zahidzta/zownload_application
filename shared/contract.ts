@@ -73,6 +73,11 @@ export type AnalyzeResult =
       site: string;
       itemCount: number;
       itemTitles: string[]; // the list card under the download card
+      estimates?: Array<{
+        format: "mp3" | "mp4";
+        quality: { type: "max" | "min" };
+        estimatedBytes: number;
+      }>; // optional engine-backed estimates; a missing match means unknown
     };
 
 // ───────────────────────── Queue ─────────────────────────

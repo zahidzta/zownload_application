@@ -482,9 +482,17 @@ impl QueueCoordinator {
                 *last = Instant::now();
             }
             single::Observation::PostProcessing => {
-                active.phase = ItemStatus::PostProcessing;
-                item.status = ItemStatus::PostProcessing;
-                let _ = self.save(&item);
+                if active.phase != ItemStatus::PostProcessing {
+                    active.phase = ItemStatus::PostProcessing;
+                    item.status = ItemStatus::PostProcessing;
+                    if let Progress::Playlist {
+                        current_percent, ..
+                    } = &mut item.progress
+                    {
+                        *current_percent = 100.0;
+                    }
+                    let _ = self.save(&item);
+                }
             }
         }
     }
@@ -1017,6 +1025,9 @@ impl QueueCoordinator {
                 if active.phase != ItemStatus::PostProcessing {
                     active.phase = ItemStatus::PostProcessing;
                     item.status = ItemStatus::PostProcessing;
+                    if let Progress::Single { percent } = &mut item.progress {
+                        *percent = 100.0;
+                    }
                     let _ = self.save(&item);
                 }
             }

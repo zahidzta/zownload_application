@@ -114,3 +114,67 @@ test('analyzing queue item renders circular spinner beside status text only whil
   view.rerender(<QueueCard locale="en" items={[{ ...analyzingItem, status: 'paused' }]} onResume={() => {}} onCancel={() => {}} />)
   expect(screen.getByText('Paused').querySelector('[data-analyzing-spinner="true"]')).toBeNull()
 })
+
+test('postProcessing, packaging, and 100% downloading show processing label and circular spinner', () => {
+  const base: QueueItem = {
+    id: 'proc-1',
+    request: singleRequest,
+    title: 'Sample Video',
+    thumbnail: null,
+    status: 'downloading',
+    progress: { kind: 'single', percent: 60 },
+    error: null,
+  }
+  const view = render(<QueueCard locale="en" items={[base]} onPause={() => {}} onCancel={() => {}} />)
+  expect(screen.getByText('Downloading').querySelector('[data-status-spinner="true"]')).toBeNull()
+
+  view.rerender(
+    <QueueCard
+      locale="en"
+      items={[{ ...base, status: 'downloading', progress: { kind: 'single', percent: 100 } }]}
+      onPause={() => {}}
+      onCancel={() => {}}
+    />,
+  )
+  const at100En = screen.getByText('Processing media')
+  expect(at100En.querySelector('[data-status-spinner="true"]')?.className).toContain('animate-spin')
+  expect(at100En.querySelector('[data-analyzing-spinner="true"]')).toBeNull()
+
+  view.rerender(
+    <QueueCard
+      locale="es"
+      items={[{ ...base, status: 'postProcessing', progress: { kind: 'single', percent: 100 } }]}
+      onPause={() => {}}
+      onCancel={() => {}}
+    />,
+  )
+  const postEs = screen.getByText('Procesando archivo')
+  expect(postEs.querySelector('[data-status-spinner="true"]')?.className).toContain('animate-spin')
+
+  view.rerender(
+    <QueueCard
+      locale="es"
+      items={[
+        {
+          ...base,
+          request: { url: analysisUrls.playlist, format: 'mp4', quality: { type: 'max' }, isPlaylist: true },
+          status: 'packaging',
+          progress: { kind: 'playlist', done: 2, failed: 0, total: 2, currentTitle: null, currentPercent: 100 },
+        },
+      ]}
+      onPause={() => {}}
+      onCancel={() => {}}
+    />,
+  )
+  expect(screen.getByText('Empaquetando lista').querySelector('[data-status-spinner="true"]')).not.toBeNull()
+
+  view.rerender(
+    <QueueCard
+      locale="en"
+      items={[{ ...base, status: 'paused', progress: { kind: 'single', percent: 100 } }]}
+      onResume={() => {}}
+      onCancel={() => {}}
+    />,
+  )
+  expect(screen.getByText('Paused').querySelector('[data-status-spinner="true"]')).toBeNull()
+})

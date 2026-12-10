@@ -114,3 +114,58 @@ test('null thumbnail has a translated fallback and only matching engine estimate
   expect(screen.getByRole('img', { name: 'Miniatura no disponible' })).toBeTruthy()
   expect(quality.options[0].textContent).toContain('~8,8 MB')
 })
+
+test('audio-only single switches mp4 selection to mp3 with 320 kbps enabled', async () => {
+  const user = userEvent.setup()
+  const original = await createSimulatorTransport().call('analyze_url', { url: analysisUrls.single })
+  if (original.kind !== 'single') throw new Error('Expected single result')
+  const audioOnly: AnalyzeResult = {
+    ...original,
+    url: 'https://soundcloud.com/stevzzy/xavier-wulf-yup-he-scared',
+    site: 'Soundcloud',
+    videoHeights: [],
+    estimates: null,
+  }
+  const flowStore = createDownloadFlowStore(resultTransport(audioOnly))
+  render(<TestApp flowStore={flowStore} />)
+
+  await user.type(screen.getByRole('textbox', { name: 'Enter URL' }), audioOnly.url)
+  await user.click(screen.getByRole('radio', { name: 'MP4 (Video)' }))
+  await user.click(screen.getByRole('button', { name: 'Convert' }))
+
+  const quality = await screen.findByRole('combobox', { name: /Quality.*Requested maximum/ }) as HTMLSelectElement
+  expect(flowStore.getState().format).toBe('mp3')
+  expect(flowStore.getState().selectedQuality).toEqual({ type: 'audio', bitrate: 320 })
+  expect(quality.value).toBe('320')
+  expect((screen.getByRole('button', { name: 'Download' }) as HTMLButtonElement).disabled).toBe(false)
+})
+
+test('single quality combo formats KB, MB, and GB estimates', async () => {
+  const user = userEvent.setup()
+  const original = await createSimulatorTransport().call('analyze_url', { url: analysisUrls.single })
+  if (original.kind !== 'single') throw new Error('Expected single result')
+  const withSizes: AnalyzeResult = {
+    ...original,
+    estimates: [
+      { format: 'mp3', quality: { type: 'audio', bitrate: 320 }, estimatedBytes: 42_000 },
+      { format: 'mp4', quality: { type: 'video', height: 720 }, estimatedBytes: 1_500_000_000 },
+      { format: 'mp4', quality: { type: 'video', height: 360 }, estimatedBytes: 120_000_000 },
+    ],
+  }
+  const flowStore = createDownloadFlowStore(resultTransport(withSizes))
+  render(<TestApp flowStore={flowStore} />)
+
+  await user.type(screen.getByRole('textbox', { name: 'Enter URL' }), analysisUrls.single)
+  await user.click(screen.getByRole('button', { name: 'Convert' }))
+
+  const audioQuality = await screen.findByRole('combobox', { name: /Quality.*Requested maximum/ }) as HTMLSelectElement
+  expect(audioQuality.options[0].textContent).toContain('~42 KB')
+
+  await user.click(screen.getByRole('button', { name: 'Back' }))
+  await user.click(screen.getByRole('radio', { name: 'MP4 (Video)' }))
+  await user.click(screen.getByRole('button', { name: 'Convert' }))
+
+  const videoQuality = await screen.findByRole('combobox', { name: 'Quality' }) as HTMLSelectElement
+  expect(videoQuality.options[0].textContent).toContain('~1.5 GB')
+  expect(videoQuality.options[1].textContent).toContain('~120.0 MB')
+})

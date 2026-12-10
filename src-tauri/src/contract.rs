@@ -128,6 +128,30 @@ pub enum SingleEstimate {
     },
 }
 
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum PlaylistEstimateQuality {
+    Max,
+    Min,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(
+    tag = "format",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PlaylistEstimate {
+    Mp3 {
+        quality: PlaylistEstimateQuality,
+        estimated_bytes: u64,
+    },
+    Mp4 {
+        quality: PlaylistEstimateQuality,
+        estimated_bytes: u64,
+    },
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(
     tag = "kind",
@@ -155,6 +179,8 @@ pub enum AnalyzeResult {
         site: String,
         item_count: u32,
         item_titles: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        estimates: Option<Vec<PlaylistEstimate>>,
     },
 }
 
@@ -446,5 +472,40 @@ mod tests {
             "estimatedBytes": 8000000
         }]);
         assert!(serde_json::from_value::<AnalyzeResult>(single.clone()).is_err());
+    }
+
+    #[test]
+    fn playlist_estimates_are_optional_and_camel_case() {
+        let playlist = AnalyzeResult::Playlist {
+            url: "https://example.com/playlist?list=1".into(),
+            title: "Mix".into(),
+            author: "Artist".into(),
+            thumbnail: None,
+            site: "YouTube".into(),
+            item_count: 2,
+            item_titles: vec!["A".into(), "B".into()],
+            estimates: Some(vec![
+                PlaylistEstimate::Mp3 {
+                    quality: PlaylistEstimateQuality::Max,
+                    estimated_bytes: 12_000_000,
+                },
+                PlaylistEstimate::Mp4 {
+                    quality: PlaylistEstimateQuality::Min,
+                    estimated_bytes: 45_000_000,
+                },
+            ]),
+        };
+        let encoded = serde_json::to_value(&playlist).unwrap();
+        assert_eq!(encoded["estimates"][0]["format"], "mp3");
+        assert_eq!(encoded["estimates"][0]["quality"]["type"], "max");
+        assert_eq!(encoded["estimates"][0]["estimatedBytes"], 12_000_000);
+        assert_eq!(encoded["estimates"][1]["format"], "mp4");
+        assert_eq!(encoded["estimates"][1]["quality"]["type"], "min");
+
+        let mut stripped = encoded.clone();
+        stripped.as_object_mut().unwrap().remove("estimates");
+        let decoded: AnalyzeResult = serde_json::from_value(stripped).unwrap();
+        let reencoded = serde_json::to_value(decoded).unwrap();
+        assert!(reencoded.get("estimates").is_none());
     }
 }

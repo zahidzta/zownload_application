@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -35,7 +35,8 @@ const DIAGNOSTIC_LIMIT: usize = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(60 * 60 * 4);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(180);
 const MAX_LINE: usize = 8 * 1024;
-const PROGRESS: &str = "ZP1|%(info.id)s|%(progress.status)s|%(progress.downloaded_bytes|0)d|%(progress.total_bytes,progress.total_bytes_estimate|0)d";
+const PROGRESS: &str = "ZP1|%(info.id)s|%(progress.status)s|%(progress.downloaded_bytes|0)d|%(progress.total_bytes,progress.total_bytes_estimate|0)d|%(info.format_id|)s";
+const FORMATS_PRINT: &str = "before_dl:ZPF|%(id)s|%(requested_formats.0.format_id|)s|%(requested_formats.0.filesize,requested_formats.0.filesize_approx|0)d|%(requested_formats.1.format_id|)s|%(requested_formats.1.filesize,requested_formats.1.filesize_approx|0)d";
 const STAGED_MEDIA_FILE: &str = "ready.json";
 const STAGED_MEDIA_TEMP: &str = "ready.json.tmp";
 
@@ -177,9 +178,9 @@ fn common(paths: &EnginePaths) -> Vec<OsString> {
         "--socket-timeout".into(),
         "15".into(),
         "--retries".into(),
-        "0".into(),
+        "2".into(),
         "--extractor-retries".into(),
-        "0".into(),
+        "2".into(),
     ]
 }
 
@@ -273,7 +274,33 @@ fn download_args(
     height: Option<u32>,
     cached_info_path: Option<&Path>,
 ) -> Vec<OsString> {
+    download_args_with_options(paths, request, work_dir, height, cached_info_path, None, false)
+}
+
+fn download_args_with_options(
+    paths: &EnginePaths,
+    request: &DownloadRequest,
+    work_dir: &Path,
+    height: Option<u32>,
+    cached_info_path: Option<&Path>,
+    referer: Option<&str>,
+    skip_youtube_js: bool,
+) -> Vec<OsString> {
     let mut args = common(paths);
+    if cached_info_path.is_none()
+        && Url::parse(&request.url).is_ok_and(|parsed| super::site_fallbacks::is_tiktok_url(&parsed))
+    {
+        args.extend(["--impersonate".into(), "chrome".into()]);
+    }
+    if skip_youtube_js && cached_info_path.is_none() {
+        args.extend([
+            "--extractor-args".into(),
+            "youtube:player_skip=js".into(),
+        ]);
+    }
+    if let Some(referer) = referer {
+        args.extend(["--referer".into(), referer.into()]);
+    }
     args.extend([
         "--ffmpeg-location".into(),
         paths.ffmpeg.as_os_str().into(),
@@ -286,13 +313,15 @@ fn download_args(
         "--progress-template".into(),
         "postprocess:ZP2|%(progress.postprocessor)s|%(progress.status)s".into(),
         "--no-overwrites".into(),
+        "--no-simulate".into(),
+        "--print".into(),
+        FORMATS_PRINT.into(),
         "-o".into(),
         work_dir.join("source.%(ext)s").as_os_str().into(),
     ]);
     if cached_info_path.is_none() {
         args.extend([
             "--write-info-json".into(),
-            "--no-simulate".into(),
             "--print".into(),
             "before_dl:ZP0|%(id)s|%(title)s".into(),
         ]);
@@ -317,7 +346,7 @@ fn download_args(
                 "--postprocessor-args".into(),
                 "Merger+ffmpeg_o:-c:a aac".into(),
                 "--embed-metadata".into(),
-                "--embed-thumbnail".into(),
+                "--write-thumbnail".into(),
                 "--parse-metadata".into(),
                 "%(artist,creator,uploader|)s:%(meta_artist)s".into(),
             ]);
@@ -350,7 +379,7 @@ fn download_args(
             }
             args.extend([
                 "--embed-metadata".into(),
-                "--embed-thumbnail".into(),
+                "--write-thumbnail".into(),
                 "--parse-metadata".into(),
                 "%(artist,creator,uploader|)s:%(meta_artist)s".into(),
                 "--parse-metadata".into(),
@@ -367,12 +396,22 @@ fn download_args(
     args
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PlannedStream {
+    format_id: String,
+    expected_bytes: u64,
+    finished: bool,
+}
+
 #[derive(Default)]
 struct Lines {
     pending: Vec<u8>,
     discard: bool,
     expected_id: Option<String>,
+    planned_streams: Vec<PlannedStream>,
+    max_percent: f64,
     media_finished: bool,
+    post_processing_emitted: bool,
 }
 
 impl Lines {
@@ -395,6 +434,59 @@ impl Lines {
         }
     }
 
+    fn parse_planned_streams(
+        expected_id: &mut Option<String>,
+        planned_streams: &mut Vec<PlannedStream>,
+        rest: &str,
+    ) {
+        let fields = rest.split('|').collect::<Vec<_>>();
+        if fields.len() != 5 {
+            return;
+        }
+        let id = fields[0].trim();
+        if !id.is_empty() && expected_id.is_none() {
+            *expected_id = Some(id.to_owned());
+        }
+        if expected_id
+            .as_deref()
+            .is_some_and(|expected| !id.is_empty() && expected != id)
+        {
+            return;
+        }
+        let mut streams = Vec::with_capacity(2);
+        for (format_raw, size_raw) in [(fields[1], fields[2]), (fields[3], fields[4])] {
+            let format_id = format_raw.trim();
+            if format_id.is_empty() || streams.iter().any(|s: &PlannedStream| s.format_id == format_id)
+            {
+                continue;
+            }
+            streams.push(PlannedStream {
+                format_id: format_id.to_owned(),
+                expected_bytes: size_raw.trim().parse::<u64>().unwrap_or(0),
+                finished: false,
+            });
+        }
+        *planned_streams = streams;
+    }
+
+    fn stream_weight(len: usize, idx: usize) -> f64 {
+        if len == 2 {
+            if idx == 0 {
+                0.85
+            } else {
+                0.15
+            }
+        } else {
+            1.0 / len as f64
+        }
+    }
+
+    fn clamp_percent(&mut self, raw_percent: f64) -> f64 {
+        let clamped = raw_percent.clamp(0.0, 100.0).max(self.max_percent).min(100.0);
+        self.max_percent = clamped;
+        clamped
+    }
+
     fn line(&mut self, observe: &dyn Fn(Observation)) {
         let Ok(line) = std::str::from_utf8(&self.pending) else {
             return;
@@ -413,9 +505,14 @@ impl Lines {
             }
             return;
         }
+        if let Some(rest) = line.strip_prefix("ZPF|") {
+            Self::parse_planned_streams(&mut self.expected_id, &mut self.planned_streams, rest);
+            return;
+        }
         // yt-dlp may convert a thumbnail before it starts transferring media.
         // Keep Stop available until the media progress stream has finished.
         if self.media_finished
+            && !self.post_processing_emitted
             && (line.starts_with("ZP2|")
                 || line.starts_with("[Merger]")
                 || line.starts_with("[VideoConvertor]")
@@ -423,13 +520,14 @@ impl Lines {
                 || line.starts_with("[EmbedThumbnail]")
                 || line.starts_with("[ExtractAudio]"))
         {
+            self.post_processing_emitted = true;
             observe(Observation::PostProcessing);
         }
         let Some(fields) = line.strip_prefix("ZP1|") else {
             return;
         };
         let fields = fields.split('|').collect::<Vec<_>>();
-        if fields.len() != 4
+        if !matches!(fields.len(), 4 | 5)
             || !matches!(fields[1], "downloading" | "finished")
             || self
                 .expected_id
@@ -438,18 +536,115 @@ impl Lines {
         {
             return;
         }
+        let is_finished = fields[1] == "finished";
         let (Ok(bytes), Ok(total)) = (fields[2].parse::<u64>(), fields[3].parse::<u64>()) else {
             return;
         };
+        if total > 0 && bytes > total {
+            return;
+        }
+        let format_id = fields.get(4).map(|s| s.trim()).unwrap_or("");
+        if self.planned_streams.len() >= 2 {
+            if let Some(idx) = self
+                .planned_streams
+                .iter()
+                .position(|stream| stream.format_id == format_id)
+            {
+                if !is_finished && total == 0 {
+                    return;
+                }
+                for prior in &mut self.planned_streams[..idx] {
+                    prior.finished = true;
+                }
+                if is_finished {
+                    self.planned_streams[idx].finished = true;
+                }
+                let stream_frac = if self.planned_streams[idx].finished {
+                    1.0
+                } else {
+                    (bytes as f64 / total as f64).clamp(0.0, 1.0)
+                };
+                let all_known = self
+                    .planned_streams
+                    .iter()
+                    .all(|stream| stream.expected_bytes > 0);
+                let (out_bytes, out_total, raw_percent) = if all_known {
+                    let combined_total: u64 = self
+                        .planned_streams
+                        .iter()
+                        .map(|stream| stream.expected_bytes)
+                        .sum();
+                    let completed_bytes: f64 = self
+                        .planned_streams
+                        .iter()
+                        .enumerate()
+                        .map(|(i, stream)| {
+                            if i == idx {
+                                stream_frac * stream.expected_bytes as f64
+                            } else if stream.finished {
+                                stream.expected_bytes as f64
+                            } else {
+                                0.0
+                            }
+                        })
+                        .sum();
+                    let raw_percent = if combined_total > 0 {
+                        completed_bytes / combined_total as f64 * 100.0
+                    } else {
+                        0.0
+                    };
+                    (
+                        (completed_bytes.round() as u64).min(combined_total),
+                        combined_total,
+                        raw_percent,
+                    )
+                } else {
+                    let stream_count = self.planned_streams.len();
+                    let raw_fraction: f64 = self
+                        .planned_streams
+                        .iter()
+                        .enumerate()
+                        .map(|(i, stream)| {
+                            let weight = Self::stream_weight(stream_count, i);
+                            if i == idx {
+                                weight * stream_frac
+                            } else if stream.finished {
+                                weight
+                            } else {
+                                0.0
+                            }
+                        })
+                        .sum();
+                    (bytes, total, raw_fraction * 100.0)
+                };
+                self.media_finished = self.planned_streams.iter().all(|stream| stream.finished);
+                let percent = self.clamp_percent(raw_percent);
+                observe(Observation::Downloaded {
+                    bytes: out_bytes,
+                    total: out_total,
+                    percent,
+                });
+                if self.media_finished && !self.post_processing_emitted {
+                    self.post_processing_emitted = true;
+                    observe(Observation::PostProcessing);
+                }
+                return;
+            }
+        }
         if total == 0 || bytes > total {
             return;
         }
-        self.media_finished = fields[1] == "finished";
+        self.media_finished = is_finished && self.planned_streams.len() < 2;
+        let percent = self.clamp_percent(bytes as f64 / total as f64 * 100.0);
         observe(Observation::Downloaded {
             bytes,
             total,
-            percent: (bytes as f64 / total as f64 * 100.0).min(100.0),
+            percent,
         });
+        if self.media_finished && !self.post_processing_emitted {
+            self.post_processing_emitted = true;
+            observe(Observation::PostProcessing);
+        }
     }
 }
 
@@ -501,7 +696,7 @@ fn safe_title(title: &str) -> String {
     }
 }
 
-const THUMBNAIL_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "avif", "bmp"];
+const THUMBNAIL_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "avif", "bmp", "image"];
 const SUPPORTED_COVER_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp"];
 
 fn is_ext_in(ext: &str, list: &[&str]) -> bool {
@@ -521,6 +716,22 @@ fn source_file(work_dir: &Path) -> Result<PathBuf, AppError> {
                 })
         })
         .ok_or_else(|| error(ErrorCode::Unknown, "download produced no source file"))
+}
+
+fn sniff_image_cover_ext(path: &Path) -> Option<&'static str> {
+    let mut file = File::open(path).ok()?;
+    let mut header = [0_u8; 12];
+    let read = file.read(&mut header).ok()?;
+    let bytes = &header[..read];
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpg")
+    } else if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+        Some("png")
+    } else if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
 }
 
 fn cover_file(work_dir: &Path) -> Option<PathBuf> {
@@ -543,7 +754,19 @@ fn cover_file(work_dir: &Path) -> Option<PathBuf> {
             best = Some((rank, path));
         }
     }
-    best.map(|(_, path)| path)
+    if let Some((_, path)) = best {
+        return Some(path);
+    }
+    let image_path = work_dir.join("source.image");
+    if image_path.is_file() {
+        if let Some(ext) = sniff_image_cover_ext(&image_path) {
+            let target = work_dir.join(format!("cover.{ext}"));
+            if fs::copy(&image_path, &target).is_ok() {
+                return Some(target);
+            }
+        }
+    }
+    None
 }
 
 fn mp3_args(
@@ -611,19 +834,79 @@ fn mp3_args(
     args
 }
 
-fn mp4_tag_args(source: &Source, input: &Path, output: &Path, album: &str) -> Vec<OsString> {
+fn mp4_tag_args(
+    source: &Source,
+    input: &Path,
+    cover: Option<&Path>,
+    output: &Path,
+    album: &str,
+) -> Vec<OsString> {
     // yt-dlp's selected derivative can carry a different embedded title than
-    // the analyzed item. Copy every stream, including the embedded cover, and set
-    // the same title and creator used by the Queue and History.
+    // the analyzed item. Copy every stream, attach any downloaded cover, and
+    // set the same title and creator used by the Queue and History.
+    let cover = cover.filter(|path| path.is_file());
+    let mut args: Vec<OsString> = vec![
+        "-nostdin".into(),
+        "-y".into(),
+        "-i".into(),
+        input.as_os_str().into(),
+    ];
+    if let Some(cover) = cover {
+        args.extend([
+            "-i".into(),
+            cover.as_os_str().into(),
+            "-map".into(),
+            "0:v:0".into(),
+            "-map".into(),
+            "0:a?".into(),
+            "-map".into(),
+            "1:v:0".into(),
+            "-c:v:0".into(),
+            "copy".into(),
+            "-c:a".into(),
+            "copy".into(),
+            "-c:v:1".into(),
+            "mjpeg".into(),
+            "-disposition:v:1".into(),
+            "attached_pic".into(),
+        ]);
+    } else {
+        args.extend(["-map".into(), "0".into(), "-c".into(), "copy".into()]);
+    }
+    args.extend(["-metadata".into(), format!("title={}", source.title).into()]);
+    if !source.artist.is_empty() {
+        args.extend([
+            "-metadata".into(),
+            format!("artist={}", source.artist).into(),
+        ]);
+    }
+    args.extend([
+        "-metadata".into(),
+        format!("album={album}").into(),
+        "-f".into(),
+        "mp4".into(),
+        output.as_os_str().into(),
+    ]);
+    args
+}
+
+fn mp4_aac_transcode_args(
+    source: &Source,
+    input: &Path,
+    output: &Path,
+    album: &str,
+) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec![
         "-nostdin".into(),
         "-y".into(),
         "-i".into(),
         input.as_os_str().into(),
         "-map".into(),
-        "0".into(),
-        "-c".into(),
-        "copy".into(),
+        "0:a:0".into(),
+        "-c:a".into(),
+        "aac".into(),
+        "-b:a".into(),
+        "192k".into(),
         "-metadata".into(),
         format!("title={}", source.title).into(),
     ];
@@ -855,6 +1138,7 @@ fn clear_unmarked_media(work_dir: &Path) -> Result<(), AppError> {
         let name = name.to_string_lossy();
         let remove = name == STAGED_MEDIA_FILE
             || name == STAGED_MEDIA_TEMP
+            || name.starts_with("cover.")
             || ((name.starts_with("source.") || name.starts_with("ready."))
                 && !name.ends_with(".part")
                 && !name.ends_with(".ytdl"));
@@ -1199,35 +1483,129 @@ fn run_media_classified(
             (source, height, display_title)
         } else {
             let _ = fs::remove_file(disk.work_dir.join("source.info.json"));
-            let parser = Arc::new(Mutex::new(Lines::default()));
-            let sink: Arc<dyn Fn(&[u8]) + Send + Sync> = {
-                let parser = Arc::clone(&parser);
+            let make_sink = || {
+                let parser = Arc::new(Mutex::new(Lines::default()));
                 let observe = Arc::clone(&observe);
-                Arc::new(move |chunk| {
+                Arc::new(move |chunk: &[u8]| {
                     if let Ok(mut parser) = parser.lock() {
                         parser.feed(chunk, observe.as_ref());
                     }
-                })
+                }) as Arc<dyn Fn(&[u8]) + Send + Sync>
             };
-            let args = download_args(paths, request, &disk.work_dir, None, None);
-            let result = supervisor
+            let try_skip_js = !*cache_invalidated
+                && Url::parse(&request.url)
+                    .is_ok_and(|parsed_url| super::analysis::is_youtube_url(&parsed_url));
+            let args = download_args_with_options(
+                paths,
+                request,
+                &disk.work_dir,
+                None,
+                None,
+                None,
+                try_skip_js,
+            );
+            let mut result = supervisor
                 .run_observed(
                     &paths.yt_dlp,
                     &args,
                     TIMEOUT,
                     DIAGNOSTIC_LIMIT,
                     cancel,
-                    sink,
+                    make_sink(),
                 )
                 .map_err(|error| {
                     *broken = analysis::run_failure_is_breakage(&error);
                     run_error(error)
                 })?;
-            if !result.status.success() {
-                *broken = analysis::nonzero_is_breakage(result.status.code(), &result.stderr);
-                return Err(download_failure(&result.stderr, result.status.code()));
+            if try_skip_js
+                && !result.status.success()
+                && !cancel.load(Ordering::SeqCst)
+                && !matches!(
+                    download_failure(&result.stderr, result.status.code()).code,
+                    ErrorCode::NoInternet
+                        | ErrorCode::NotFound
+                        | ErrorCode::DiskFull
+                        | ErrorCode::PermissionDenied
+                )
+            {
+                let _ = fs::remove_file(disk.work_dir.join("source.info.json"));
+                let full_args = download_args_with_options(
+                    paths,
+                    request,
+                    &disk.work_dir,
+                    None,
+                    None,
+                    None,
+                    false,
+                );
+                result = supervisor
+                    .run_observed(
+                        &paths.yt_dlp,
+                        &full_args,
+                        TIMEOUT,
+                        DIAGNOSTIC_LIMIT,
+                        cancel,
+                        make_sink(),
+                    )
+                    .map_err(|error| {
+                        *broken = analysis::run_failure_is_breakage(&error);
+                        run_error(error)
+                    })?;
             }
-            let source = read_source_info_json(&disk.work_dir, broken)?;
+            let mut fallback_override: Option<super::site_fallbacks::FallbackTarget> = None;
+            if !result.status.success() {
+                let fallback_target = if !cancel.load(Ordering::SeqCst) {
+                    Url::parse(&request.url).ok().and_then(|parsed_url| {
+                        super::site_fallbacks::resolve_fallback(&parsed_url, &result.stderr)
+                    })
+                } else {
+                    None
+                };
+                if let Some(target) = fallback_target {
+                    let _ = fs::remove_file(disk.work_dir.join("source.info.json"));
+                    let mut fallback_request = request.clone();
+                    fallback_request.url = target.url.clone();
+                    let retry_args = download_args_with_options(
+                        paths,
+                        &fallback_request,
+                        &disk.work_dir,
+                        None,
+                        None,
+                        target.referer.as_deref(),
+                        false,
+                    );
+                    let retry = supervisor
+                        .run_observed(
+                            &paths.yt_dlp,
+                            &retry_args,
+                            TIMEOUT,
+                            DIAGNOSTIC_LIMIT,
+                            cancel,
+                            make_sink(),
+                        )
+                        .map_err(|error| {
+                            *broken = analysis::run_failure_is_breakage(&error);
+                            run_error(error)
+                        })?;
+                    if !retry.status.success() {
+                        *broken = analysis::nonzero_is_breakage(retry.status.code(), &retry.stderr);
+                        return Err(download_failure(&retry.stderr, retry.status.code()));
+                    }
+                    fallback_override = Some(target);
+                } else {
+                    *broken = analysis::nonzero_is_breakage(result.status.code(), &result.stderr);
+                    return Err(download_failure(&result.stderr, result.status.code()));
+                }
+            }
+            let mut source = read_source_info_json(&disk.work_dir, broken)?;
+            if let Some(target) = fallback_override {
+                if let Some(title) = target.title {
+                    source.title = title;
+                }
+                if let Some(author) = target.author {
+                    source.artist = author;
+                }
+            }
             let height = match request.quality {
                 Quality::Video { height: requested } => source
                     .selected_height
@@ -1294,12 +1672,52 @@ fn run_media_classified(
                 output
             }
             (Format::Mp4, _) => {
-                let input = disk.work_dir.join("source.mp4");
+                let candidate_mp4 = disk.work_dir.join("source.mp4");
+                let input = if candidate_mp4.is_file() {
+                    candidate_mp4
+                } else {
+                    source_file(&disk.work_dir)?
+                };
+                let is_mp4_input = input
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"));
+                let cover = if is_mp4_input {
+                    cover_file(&disk.work_dir)
+                } else {
+                    None
+                };
                 let output = disk.work_dir.join("ready.mp4");
-                let args = mp4_tag_args(&source, &input, &output, playlist_title.unwrap_or(""));
-                let result = supervisor
+                let album = playlist_title.unwrap_or("");
+                let args = mp4_tag_args(&source, &input, cover.as_deref(), &output, album);
+                let mut result = supervisor
                     .run(&paths.ffmpeg, &args, TIMEOUT, DIAGNOSTIC_LIMIT, cancel)
                     .map_err(run_error)?;
+                if !result.status.success() && cover.is_some() && !cancel.load(Ordering::SeqCst) {
+                    let _ = fs::remove_file(&output);
+                    let retry_args = mp4_tag_args(&source, &input, None, &output, album);
+                    result = supervisor
+                        .run(
+                            &paths.ffmpeg,
+                            &retry_args,
+                            TIMEOUT,
+                            DIAGNOSTIC_LIMIT,
+                            cancel,
+                        )
+                        .map_err(run_error)?;
+                }
+                if !result.status.success() && !is_mp4_input && !cancel.load(Ordering::SeqCst) {
+                    let _ = fs::remove_file(&output);
+                    let transcode_args = mp4_aac_transcode_args(&source, &input, &output, album);
+                    result = supervisor
+                        .run(
+                            &paths.ffmpeg,
+                            &transcode_args,
+                            TIMEOUT,
+                            DIAGNOSTIC_LIMIT,
+                            cancel,
+                        )
+                        .map_err(run_error)?;
+                }
                 if !result.status.success() {
                     return Err(download_failure(&result.stderr, result.status.code()));
                 }
@@ -1441,6 +1859,7 @@ mod tests {
         let tags = mp4_tag_args(
             &source,
             Path::new("C:/Data/partial/source.mp4"),
+            None,
             Path::new("C:/Data/partial/ready.mp4"),
             "",
         );
@@ -1456,7 +1875,7 @@ mod tests {
             "--part",
             "--progress",
             "--embed-metadata",
-            "--embed-thumbnail",
+            "--write-thumbnail",
             "--parse-metadata",
             "--no-overwrites",
         ] {
@@ -1464,7 +1883,7 @@ mod tests {
         }
         assert!(uncached_args.contains(&OsString::from("--progress")));
         assert!(!args.contains(&OsString::from("--convert-thumbnails")));
-        assert!(!args.contains(&OsString::from("--write-thumbnail")));
+        assert!(!args.contains(&OsString::from("--embed-thumbnail")));
         assert_eq!(chosen_height(1080, &source.heights).unwrap(), 720);
         assert!(chosen_height(240, &source.heights).is_err());
         let records = Arc::new(Mutex::new(Vec::new()));
@@ -1621,6 +2040,7 @@ mod tests {
                 let tags = mp4_tag_args(
                     &source,
                     Path::new("source.mp4"),
+                    None,
                     Path::new("ready.mp4"),
                     "Playlist",
                 );
@@ -2008,5 +2428,235 @@ fn main() {
         assert_eq!(cover_file(&root).as_deref(), Some(jpg.as_path()));
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn source_image_is_ignored_as_media_and_sniffed_as_cover_for_mp4() {
+        let root = std::env::temp_dir().join(format!("zownload-imgcover-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let m4a = root.join("source.m4a");
+        let image = root.join("source.image");
+        fs::write(&m4a, b"audio").unwrap();
+        fs::write(&image, [0xFF, 0xD8, 0xFF, 0xFE, 0x00, 0x11]).unwrap();
+
+        assert_eq!(source_file(&root).unwrap(), m4a);
+        let cover = cover_file(&root).expect("sniffed cover.jpg");
+        assert_eq!(cover, root.join("cover.jpg"));
+        assert!(cover.is_file());
+
+        let source = Source {
+            id: "tt".into(),
+            title: "TikTok Title".into(),
+            artist: "Creator".into(),
+            extension: "mp4".into(),
+            bitrate: None,
+            heights: vec![1024],
+            selected_height: Some(1024),
+        };
+        let args = mp4_tag_args(
+            &source,
+            &root.join("source.mp4"),
+            Some(&cover),
+            &root.join("ready.mp4"),
+            "",
+        );
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == [OsStr::new("-i"), cover.as_os_str()]));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == [OsStr::new("-c:v:1"), OsStr::new("mjpeg")]));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == [OsStr::new("-disposition:v:1"), OsStr::new("attached_pic")]));
+
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn multi_stream_progress_weights_known_sizes_without_resetting() {
+        let mut parser = Lines::default();
+        let events = std::cell::RefCell::new(Vec::new());
+        let feed = concat!(
+            "ZP0|vid1|Clip\n",
+            "ZPF|vid1|137|8000|251|2000\n",
+            "ZP1|vid1|downloading|4000|8000|137\n",
+            "ZP1|vid1|finished|8000|8000|137\n",
+            "[Merger] ignored while second stream remains\n",
+            "ZP1|vid1|downloading|0|2000|251\n",
+            "ZP1|vid1|downloading|1000|2000|251\n",
+            "ZP1|vid1|finished|2000|2000|251\n",
+            "ZP2|Merger|finished\n"
+        );
+        parser.feed(feed.as_bytes(), &|event| events.borrow_mut().push(event));
+        let events = events.into_inner();
+
+        let percents: Vec<f64> = events
+            .iter()
+            .filter_map(|event| match event {
+                Observation::Downloaded { percent, .. } => Some(*percent),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(percents, vec![40.0, 80.0, 80.0, 90.0, 100.0]);
+        assert!(events.windows(2).all(|w| match (&w[0], &w[1]) {
+            (
+                Observation::Downloaded { percent: a, .. },
+                Observation::Downloaded { percent: b, .. },
+            ) => b >= a,
+            _ => true,
+        }));
+        let post_count = events
+            .iter()
+            .filter(|event| matches!(event, Observation::PostProcessing))
+            .count();
+        assert_eq!(post_count, 1);
+    }
+
+    #[test]
+    fn multi_stream_unknown_sizes_uses_85_15_weights_and_clamps_wobble() {
+        let mut parser = Lines::default();
+        let events = std::cell::RefCell::new(Vec::new());
+        let feed = concat!(
+            "ZPF|vid2|hls-v|0|hls-a|0\n",
+            "ZP1|vid2|downloading|500|1000|hls-v\n",
+            "ZP1|vid2|downloading|520|2000|hls-v\n",
+            "ZP1|vid2|finished|2000|2000|hls-v\n",
+            "ZP1|vid2|downloading|100|200|hls-a\n",
+            "ZP1|vid2|finished|200|200|hls-a\n"
+        );
+        parser.feed(feed.as_bytes(), &|event| events.borrow_mut().push(event));
+        let events = events.into_inner();
+
+        let percents: Vec<f64> = events
+            .iter()
+            .filter_map(|event| match event {
+                Observation::Downloaded { percent, .. } => Some(*percent),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(percents, vec![42.5, 42.5, 85.0, 92.5, 100.0]);
+    }
+
+    #[test]
+    fn multi_stream_resume_starting_on_second_stream_counts_first_complete() {
+        let mut parser = Lines::default();
+        let events = std::cell::RefCell::new(Vec::new());
+        let feed = concat!(
+            "ZPF|vid3|137|6000|251|4000\n",
+            "ZP1|vid3|downloading|2000|4000|251\n",
+            "ZP1|vid3|finished|4000|4000|251\n"
+        );
+        parser.feed(feed.as_bytes(), &|event| events.borrow_mut().push(event));
+        let events = events.into_inner();
+
+        let downloaded: Vec<(u64, u64, f64)> = events
+            .iter()
+            .filter_map(|event| match event {
+                Observation::Downloaded {
+                    bytes,
+                    total,
+                    percent,
+                } => Some((*bytes, *total, *percent)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(downloaded, vec![(8000, 10000, 80.0), (10000, 10000, 100.0)]);
+    }
+
+    #[test]
+    fn legacy_four_field_zp1_and_cached_args_remain_supported() {
+        let mut parser = Lines::default();
+        let events = std::cell::RefCell::new(Vec::new());
+        parser.feed(
+            b"ZP0|v0|Title\nZP1|v0|downloading|50|100\nZP1|v0|downloading|40|100\nZP1|v0|finished|100|100\n",
+            &|event| events.borrow_mut().push(event),
+        );
+        let percents: Vec<f64> = events
+            .into_inner()
+            .iter()
+            .filter_map(|event| match event {
+                Observation::Downloaded { percent, .. } => Some(*percent),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(percents, vec![50.0, 50.0, 100.0]);
+
+        let paths = EnginePaths {
+            yt_dlp: PathBuf::from("yt-dlp"),
+            ffmpeg: PathBuf::from("ffmpeg"),
+            quickjs: PathBuf::from("qjs"),
+            #[cfg(target_os = "macos")]
+            ffprobe: PathBuf::from("ffprobe"),
+        };
+        let req = DownloadRequest {
+            url: "https://example.com/watch?v=1".into(),
+            format: Format::Mp4,
+            quality: Quality::Max,
+            is_playlist: false,
+        };
+        let cached = download_args_with_options(
+            &paths,
+            &req,
+            Path::new("."),
+            None,
+            Some(Path::new("cached.info.json")),
+            None,
+            true,
+        );
+        assert!(cached.iter().any(|arg| arg == "--no-simulate"));
+        assert!(cached.iter().any(|arg| arg == FORMATS_PRINT));
+        assert!(!cached.iter().any(|arg| arg == "--extractor-args"));
+
+        let uncached = download_args_with_options(
+            &paths,
+            &req,
+            Path::new("."),
+            None,
+            None,
+            None,
+            true,
+        );
+        assert!(uncached.windows(2).any(|pair| pair == [
+            OsString::from("--extractor-args"),
+            OsString::from("youtube:player_skip=js"),
+        ]));
+    }
+
+    #[test]
+    fn final_stream_finished_emits_single_post_processing_without_zp2() {
+        let mut parser = Lines::default();
+        let events = std::cell::RefCell::new(Vec::new());
+        let feed = concat!(
+            "ZPF|vid4|137|7000|251|3000\n",
+            "ZP1|vid4|downloading|7000|7000|137\n",
+            "ZP1|vid4|finished|7000|7000|137\n",
+            "ZP1|vid4|finished|3000|3000|251\n",
+            "ZP2|Merger|started\n"
+        );
+        parser.feed(feed.as_bytes(), &|event| events.borrow_mut().push(event));
+        let events = events.into_inner();
+
+        assert_eq!(
+            events,
+            vec![
+                Observation::Downloaded {
+                    bytes: 7000,
+                    total: 10000,
+                    percent: 70.0,
+                },
+                Observation::Downloaded {
+                    bytes: 7000,
+                    total: 10000,
+                    percent: 70.0,
+                },
+                Observation::Downloaded {
+                    bytes: 10000,
+                    total: 10000,
+                    percent: 100.0,
+                },
+                Observation::PostProcessing,
+            ]
+        );
     }
 }

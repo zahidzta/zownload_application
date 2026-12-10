@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import pathlib
 import re
@@ -21,6 +22,16 @@ import urllib.request
 
 _YT_WEBP_RE = re.compile(r"^https?://i\.ytimg\.com/vi_webp/([^/]+)/([^/?#]+)\.webp(?:\?.*)?$")
 _BITRATE_RE = re.compile(r"Audio:\s*mp3\b.*?(\d+(?:\.\d+)?)\s*kb/s")
+_VIMEO_ERR_ID_RE = re.compile(r"\[vimeo\]\s*(\d{5,20}):")
+_VIMEO_URL_ID_RE = re.compile(r"/(\d{5,20})(?:[/?#]|$)")
+_REDDIT_ERR_ID_RE = re.compile(r"\[Reddit\]\s*([A-Za-z0-9]{5,12}):")
+_REDDIT_URL_ID_RE = re.compile(r"/comments/([A-Za-z0-9]{5,12})(?:[/?#]|$)")
+_VREDDIT_DASH_RE = re.compile(r"https://v\.redd\.it/[^\"'<>\\\s]+DASHPlaylist\.mpd[^\"'<>\\\s]*")
+_VREDDIT_HLS_RE = re.compile(r"https://v\.redd\.it/[^\"'<>\\\s]+HLSPlaylist\.m3u8[^\"'<>\\\s]*")
+_POSTER_RE = re.compile(r'poster="([^"]+)"')
+_MPD_DURATION_RE = re.compile(r'mediaPresentationDuration="([^"]+)"')
+_ISO_DURATION_RE = re.compile(r"^PT(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?$")
+_CHROME_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
 _MAX_COVER_BYTES = 10 * 1024 * 1024
 _IMPORT_LOCK = threading.Lock()
 _IMPORT_STATE: tuple[str, str] | None = None
@@ -151,18 +162,61 @@ def _is_http_url(url: str | None) -> bool:
     return bool(url and url.startswith(("http://", "https://")))
 
 
+def _is_placeholder_thumbnail(url: str) -> bool:
+    return "/no_thumbnail.jpg" in url.lower()
+
+
+def _is_unverified_yt_playlist_maxres(url: str) -> bool:
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if not host.endswith("ytimg.com") or parsed.query:
+        return False
+    path = parsed.path.lower()
+    return "/s_p/" in path and path.endswith(("/maxresdefault.jpg", "/maxresdefault.webp"))
+
+
 def pick_thumbnail(item: dict[str, object]) -> str | None:
     direct = nonempty_str(item.get("thumbnail"))
-    if _is_http_url(direct):
-        return direct
     thumbnails = item.get("thumbnails")
+    if direct and _is_http_url(direct) and not _is_placeholder_thumbnail(direct) and not _is_unverified_yt_playlist_maxres(direct):
+        return direct
     if isinstance(thumbnails, list):
         for entry in reversed(thumbnails):
             if isinstance(entry, dict):
                 candidate = nonempty_str(entry.get("url"))
-                if _is_http_url(candidate):
+                if (
+                    candidate
+                    and _is_http_url(candidate)
+                    and not _is_placeholder_thumbnail(candidate)
+                    and not _is_unverified_yt_playlist_maxres(candidate)
+                ):
+                    return candidate
+    if direct and _is_http_url(direct) and not _is_placeholder_thumbnail(direct):
+        return direct
+    if isinstance(thumbnails, list):
+        for entry in reversed(thumbnails):
+            if isinstance(entry, dict):
+                candidate = nonempty_str(entry.get("url"))
+                if candidate and _is_http_url(candidate) and not _is_placeholder_thumbnail(candidate):
                     return candidate
     return None
+
+
+def _title_from_entry_url(raw_url: str | None) -> str | None:
+    if not raw_url:
+        return None
+    parsed = urllib.parse.urlparse(raw_url)
+    if parsed.scheme not in ("http", "https"):
+        return None
+    segments = [seg for seg in parsed.path.split("/") if seg.strip()]
+    if not segments:
+        return None
+    segment = segments[-1]
+    if segment in ("watch", "video", "embed") or segment.isdigit():
+        return None
+    decoded = urllib.parse.unquote(segment).replace("-", " ").replace("_", " ")
+    normalized = " ".join(decoded.split())
+    return normalized or None
 
 
 def _url_ext(url: str) -> str:
@@ -383,26 +437,394 @@ def watch_cancel(
     return thread
 
 
+def _fetch_text(url: str, max_bytes: int = 512 * 1024) -> tuple[str, str] | None:
+    try:
+        import requests
+
+        resp = requests.get(url, headers={"User-Agent": _CHROME_UA}, timeout=15)
+        if not resp.ok:
+            return None
+        return str(resp.url), resp.content[:max_bytes].decode("utf-8", errors="replace")
+    except ImportError:
+        req = urllib.request.Request(url, headers={"User-Agent": _CHROME_UA})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data = resp.read(max_bytes)
+                return str(resp.geturl()), data.decode("utf-8", errors="replace")
+        except Exception:
+            return None
+    except Exception:
+        return None
+
+
+def _host_matches(url: str, domain: str) -> bool:
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    return host == domain or host.endswith("." + domain)
+
+
+def _parse_iso8601_duration(value: str) -> float | None:
+    match = _ISO_DURATION_RE.match(value.strip())
+    if not match or not any(match.groups()):
+        return None
+    hours = float(match.group(1) or 0.0)
+    minutes = float(match.group(2) or 0.0)
+    seconds = float(match.group(3) or 0.0)
+    total = hours * 3600.0 + minutes * 60.0 + seconds
+    return total if total > 0.0 else None
+
+
+def _resolve_vimeo_embed(url: str, message: str) -> dict[str, object] | None:
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    if host not in ("vimeo.com", "www.vimeo.com"):
+        return None
+    if "the web client only works when logged-in" not in message.lower():
+        return None
+    match = _VIMEO_ERR_ID_RE.search(message) or _VIMEO_URL_ID_RE.search(urllib.parse.urlparse(url).path)
+    if not match:
+        return None
+    video_id = match.group(1)
+    return {
+        "url": f"https://player.vimeo.com/video/{video_id}",
+        "referer": "https://vimeo.com/",
+        "id": video_id,
+        "extractor_key": "Vimeo",
+    }
+
+
+def _extract_reddit_subreddit_from_url(url: str) -> str | None:
+    segments = [seg for seg in urllib.parse.urlparse(url).path.split("/") if seg]
+    for idx, seg in enumerate(segments):
+        if seg == "r" and idx + 1 < len(segments):
+            sub = segments[idx + 1]
+            if sub and len(sub) <= 64 and all(ch.isalnum() or ch == "_" for ch in sub):
+                return sub
+    return None
+
+
+def _resolve_reddit_media(url: str, message: str) -> dict[str, object] | None:
+    if not (_host_matches(url, "reddit.com") or _host_matches(url, "redd.it")):
+        return None
+    lowered = message.lower()
+    if "account authentication is required" not in lowered and "http error 403" not in lowered:
+        return None
+    subreddit = _extract_reddit_subreddit_from_url(url)
+    post_id: str | None = None
+    err_match = _REDDIT_ERR_ID_RE.search(message)
+    if err_match:
+        post_id = err_match.group(1)
+    else:
+        url_match = _REDDIT_URL_ID_RE.search(urllib.parse.urlparse(url).path)
+        if url_match:
+            post_id = url_match.group(1)
+    if post_id is None or subreddit is None:
+        resolved = _fetch_text(url, max_bytes=64 * 1024)
+        if resolved:
+            if post_id is None:
+                red_match = _REDDIT_URL_ID_RE.search(urllib.parse.urlparse(resolved[0]).path)
+                if red_match:
+                    post_id = red_match.group(1)
+            if subreddit is None:
+                subreddit = _extract_reddit_subreddit_from_url(resolved[0])
+    if not post_id:
+        return None
+
+    mediaembed = _fetch_text(f"https://www.reddit.com/mediaembed/{post_id}")
+    if not mediaembed:
+        return None
+    media_html = mediaembed[1]
+    manifest_match = _VREDDIT_DASH_RE.search(media_html) or _VREDDIT_HLS_RE.search(media_html)
+    if not manifest_match:
+        return None
+    manifest_url = manifest_match.group(0).replace("&amp;", "&")
+
+    oembed_target_url = (
+        f"https://www.reddit.com/r/{subreddit}/comments/{post_id}/"
+        if subreddit
+        else f"https://www.reddit.com/comments/{post_id}/"
+    )
+    title: str | None = None
+    author: str | None = None
+    canonical_path: str | None = None
+    oembed = _fetch_text(
+        f"https://www.reddit.com/oembed?url={oembed_target_url}",
+        max_bytes=64 * 1024,
+    )
+    if oembed:
+        try:
+            payload = json.loads(oembed[1])
+            if isinstance(payload, dict):
+                title = nonempty_str(payload.get("title"))
+                author = nonempty_str(payload.get("author_name"))
+                oembed_html = nonempty_str(payload.get("html")) or ""
+                path_match = re.search(
+                    rf"https://www\.reddit\.com(/r/[^\"'<>\s]+/comments/{re.escape(post_id)}/[^\"'<>\s]*)",
+                    oembed_html,
+                )
+                if path_match:
+                    canonical_path = path_match.group(1)
+        except Exception:
+            pass
+
+    thumbnail: str | None = None
+    if canonical_path:
+        embed_url = f"https://embed.reddit.com{canonical_path}"
+    elif subreddit:
+        embed_url = f"https://embed.reddit.com/r/{subreddit}/comments/{post_id}/"
+    else:
+        embed_url = f"https://embed.reddit.com/comments/{post_id}/"
+    embed_page = _fetch_text(embed_url)
+    if embed_page:
+        poster_match = _POSTER_RE.search(embed_page[1])
+        if poster_match:
+            candidate = poster_match.group(1).replace("&amp;", "&").strip()
+            if _is_http_url(candidate):
+                thumbnail = candidate
+
+    duration: float | None = None
+    if "DASHPlaylist.mpd" in manifest_url:
+        mpd = _fetch_text(manifest_url, max_bytes=256 * 1024)
+        if mpd:
+            dur_match = _MPD_DURATION_RE.search(mpd[1])
+            if dur_match:
+                duration = _parse_iso8601_duration(dur_match.group(1))
+
+    return {
+        "url": manifest_url,
+        "id": post_id,
+        "title": title,
+        "author": author,
+        "thumbnail": thumbnail,
+        "duration": duration,
+        "extractor_key": "Reddit",
+    }
+
+
+def _resolve_site_fallback(url: str, message: str) -> dict[str, object] | None:
+    return _resolve_vimeo_embed(url, message) or _resolve_reddit_media(url, message)
+
+
+def _apply_fallback_metadata(info: dict[str, object], target: dict[str, object]) -> None:
+    for key, target_key in (
+        ("id", "id"),
+        ("title", "title"),
+        ("uploader", "author"),
+        ("thumbnail", "thumbnail"),
+        ("duration", "duration"),
+        ("extractor_key", "extractor_key"),
+    ):
+        value = target.get(target_key)
+        if value is not None:
+            info[key] = value
+
+
+def _positive_float(value: object) -> float | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        num = float(value)
+        return num if math.isfinite(num) and num > 0.0 else None
+    return None
+
+
+def _format_bytes(fmt: dict[str, object], duration_sec: int, audio_only: bool) -> int | None:
+    for key in ("filesize", "filesize_approx"):
+        raw = _positive_float(fmt.get(key))
+        if raw is not None:
+            return int(round(raw))
+    if duration_sec <= 0:
+        return None
+    kbps = (
+        (_positive_float(fmt.get("abr")) or _positive_float(fmt.get("tbr")))
+        if audio_only
+        else (_positive_float(fmt.get("tbr")) or _positive_float(fmt.get("vbr")))
+    )
+    if kbps is None:
+        return None
+    return int(round(kbps * 1000.0 / 8.0 * float(duration_sec)))
+
+
+def compute_single_estimates(
+    formats: list[object],
+    duration_sec: int,
+    heights: list[int],
+    audio_bitrates: list[int],
+) -> list[dict[str, object]] | None:
+    """Estimate MP3 output and MP4 (muxed or bv*+ba) download sizes in bytes."""
+    valid_formats = [
+        fmt for fmt in formats
+        if isinstance(fmt, dict) and str(fmt.get("ext") or "").lower() != "mhtml"
+    ]
+    audio_candidates = [
+        size
+        for fmt in valid_formats
+        if fmt.get("vcodec") == "none"
+        and fmt.get("acodec") != "none"
+        and (size := _format_bytes(fmt, duration_sec, audio_only=True)) is not None
+    ]
+    best_audio_bytes = max(audio_candidates) if audio_candidates else None
+
+    estimates: list[dict[str, object]] = []
+    if duration_sec > 0:
+        for bitrate in audio_bitrates:
+            estimates.append({
+                "format": "mp3",
+                "quality": {"type": "audio", "bitrate": int(bitrate)},
+                "estimatedBytes": int(bitrate) * 125 * int(duration_sec),
+            })
+    elif best_audio_bytes is not None:
+        for bitrate in audio_bitrates:
+            estimates.append({
+                "format": "mp3",
+                "quality": {"type": "audio", "bitrate": int(bitrate)},
+                "estimatedBytes": int(best_audio_bytes),
+            })
+
+    for height in heights:
+        best_total: int | None = None
+        for fmt in valid_formats:
+            if fmt.get("vcodec") == "none" or int(fmt.get("height") or 0) != height:
+                continue
+            video_bytes = _format_bytes(fmt, duration_sec, audio_only=False)
+            if video_bytes is None:
+                continue
+            if fmt.get("acodec") == "none":
+                candidate = video_bytes + (best_audio_bytes or 0)
+            else:
+                candidate = video_bytes
+            if best_total is None or candidate > best_total:
+                best_total = candidate
+        if best_total is not None and best_total > 0:
+            estimates.append({
+                "format": "mp4",
+                "quality": {"type": "video", "height": int(height)},
+                "estimatedBytes": int(best_total),
+            })
+    return estimates or None
+
+
+def compute_playlist_estimates(
+    entries: list[dict[str, object]],
+    item_count: int,
+    fallback_duration: object,
+) -> list[dict[str, object]] | None:
+    """Estimate total MP3 and MP4 playlist sizes from entry durations."""
+    durations = [d for entry in entries if (d := _positive_float(entry.get("duration"))) is not None]
+    total_duration_sec = 0
+    if durations and item_count > 0:
+        if len(durations) == len(entries) and item_count <= len(entries):
+            total_duration_sec = int(round(sum(durations)))
+        else:
+            avg_duration = sum(durations) / float(len(durations))
+            total_duration_sec = int(round(avg_duration * float(item_count)))
+    else:
+        raw_dur = _positive_float(fallback_duration)
+        if raw_dur is not None:
+            total_duration_sec = int(round(raw_dur))
+
+    if total_duration_sec <= 0:
+        return None
+    return [
+        {
+            "format": "mp3",
+            "quality": {"type": "max"},
+            "estimatedBytes": total_duration_sec * 40_000,
+        },
+        {
+            "format": "mp3",
+            "quality": {"type": "min"},
+            "estimatedBytes": total_duration_sec * 16_000,
+        },
+        {
+            "format": "mp4",
+            "quality": {"type": "max"},
+            "estimatedBytes": total_duration_sec * 312_500,
+        },
+        {
+            "format": "mp4",
+            "quality": {"type": "min"},
+            "estimatedBytes": total_duration_sec * 31_250,
+        },
+    ]
+
+
 def analyze(request: dict[str, object], cancel_path: str) -> dict[str, object]:
     import yt_dlp
 
     url = str(request["url"])
+    is_youtube = _host_matches(url, "youtube.com") or _host_matches(url, "youtu.be")
     options = engine_options(request)
     options["extract_flat"] = "in_playlist"
     options["socket_timeout"] = 15
     options["retries"] = 0
     options["extractor_retries"] = 0
+    if is_youtube:
+        options["extractor_args"] = {"youtube": {"player_skip": ["js"]}}
     stop_event = threading.Event()
     watcher = watch_cancel(cancel_path, stop_event)
     try:
-        with yt_dlp.YoutubeDL(options) as downloader:
-            info = downloader.extract_info(url, download=False)
-            if (
-                isinstance(info, dict)
-                and info.get("_type") not in ("playlist", "multi_video")
-                and not isinstance(info.get("entries"), list)
-            ):
-                _remember_info(url, downloader, info)
+        try:
+            with yt_dlp.YoutubeDL(options) as downloader:
+                info = downloader.extract_info(url, download=False)
+                is_single_empty = (
+                    is_youtube
+                    and isinstance(info, dict)
+                    and info.get("_type") not in ("playlist", "multi_video")
+                    and not isinstance(info.get("entries"), list)
+                    and not [fmt for fmt in (info.get("formats") or []) if isinstance(fmt, dict)]
+                )
+                if is_single_empty and not os.path.exists(cancel_path):
+                    raise RuntimeError("youtube player_skip returned no formats")
+                if (
+                    isinstance(info, dict)
+                    and info.get("_type") not in ("playlist", "multi_video")
+                    and not isinstance(info.get("entries"), list)
+                ):
+                    _remember_info(url, downloader, info)
+        except Exception as exc:
+            if os.path.exists(cancel_path):
+                raise
+            last_exc: Exception = exc
+            if is_youtube:
+                full_options = dict(options)
+                full_options.pop("extractor_args", None)
+                try:
+                    with yt_dlp.YoutubeDL(full_options) as downloader:
+                        info = downloader.extract_info(url, download=False)
+                        if (
+                            isinstance(info, dict)
+                            and info.get("_type") not in ("playlist", "multi_video")
+                            and not isinstance(info.get("entries"), list)
+                        ):
+                            _remember_info(url, downloader, info)
+                except Exception as retry_exc:
+                    if os.path.exists(cancel_path):
+                        raise
+                    last_exc = retry_exc
+                    target = _resolve_site_fallback(url, str(last_exc))
+                    if target is None:
+                        raise
+                    retry_options = dict(full_options)
+                    if target.get("referer"):
+                        retry_options["http_headers"] = {"Referer": str(target["referer"])}
+                    with yt_dlp.YoutubeDL(retry_options) as downloader:
+                        info = downloader.extract_info(str(target["url"]), download=False)
+                        if isinstance(info, dict):
+                            _apply_fallback_metadata(info, target)
+                            if info.get("_type") not in ("playlist", "multi_video") and not isinstance(info.get("entries"), list):
+                                _remember_info(url, downloader, info)
+            else:
+                target = _resolve_site_fallback(url, str(last_exc))
+                if target is None:
+                    raise
+                retry_options = dict(options)
+                if target.get("referer"):
+                    retry_options["http_headers"] = {"Referer": str(target["referer"])}
+                with yt_dlp.YoutubeDL(retry_options) as downloader:
+                    info = downloader.extract_info(str(target["url"]), download=False)
+                    if isinstance(info, dict):
+                        _apply_fallback_metadata(info, target)
+                        if info.get("_type") not in ("playlist", "multi_video") and not isinstance(info.get("entries"), list):
+                            _remember_info(url, downloader, info)
     finally:
         stop_event.set()
         watcher.join(1.0)
@@ -431,41 +853,62 @@ def analyze(request: dict[str, object], cancel_path: str) -> dict[str, object]:
                 if extractor in ("youtube", "youtubeplaylist") and entry_url:
                     entry_url = "https://www.youtube.com/watch?v=" + entry_url
             entry_urls.append(entry_url)
-        return {
+        item_count = int(info.get("playlist_count") or len(entries))
+        playlist_estimates = compute_playlist_estimates(entries, item_count, info.get("duration"))
+        result: dict[str, object] = {
             "url": url,
             "title": title,
             "author": author,
             "thumbnail": thumbnail,
             "site": site,
             "kind": "playlist",
-            "itemCount": int(info.get("playlist_count") or len(entries)),
+            "itemCount": item_count,
             "itemTitles": [
-                strip_media_extension(str(entry.get("title") or entry.get("id") or ""))
+                strip_media_extension(
+                    nonempty_str(entry.get("title"))
+                    or _title_from_entry_url(
+                        nonempty_str(entry.get("webpage_url"))
+                        or nonempty_str(entry.get("original_url"))
+                        or nonempty_str(entry.get("url"))
+                    )
+                    or str(entry.get("id") or "")
+                )
                 for entry in entries
             ],
             # Private Rust queue metadata. Rust strips this field before the
             # response crosses the public AnalyzeResult contract.
             "itemUrls": entry_urls,
         }
+        if playlist_estimates is not None:
+            result["estimates"] = playlist_estimates
+        return result
 
+    formats = list(info.get("formats") or [])
     heights = sorted({
         int(item["height"])
-        for item in info.get("formats", [])
+        for item in formats
         if isinstance(item, dict)
         and item.get("height")
         and item.get("vcodec") != "none"
+        and str(item.get("ext") or "").lower() != "mhtml"
     })
-    return {
+    duration_sec = max(0, int(round(float(info.get("duration") or 0))))
+    audio_bitrates = [320, 256, 192, 128]
+    single_estimates = compute_single_estimates(formats, duration_sec, heights, audio_bitrates)
+    single_result: dict[str, object] = {
         "url": url,
         "title": title,
         "author": author,
         "thumbnail": thumbnail,
         "site": site,
         "kind": "single",
-        "durationSec": max(0, int(info.get("duration") or 0)),
+        "durationSec": duration_sec,
         "videoHeights": heights,
-        "audioOutputBitrates": [320, 256, 192, 128],
+        "audioOutputBitrates": audio_bitrates,
     }
+    if single_estimates is not None:
+        single_result["estimates"] = single_estimates
+    return single_result
 
 
 def format_selector(request: dict[str, object]) -> str:
@@ -646,6 +1089,121 @@ def _resolve_downloaded_path(
     return pathlib.Path(str(prepared))
 
 
+class ProgressTracker:
+    """Computes continuous monotonic progress across multi-stream yt-dlp downloads."""
+
+    def __init__(self) -> None:
+        self.planned_streams: list[dict[str, object]] = []
+        self.max_percent: float = 0.0
+        self.media_finished: bool = False
+
+    def _sync_planned_streams(self, info_dict: dict[str, object]) -> None:
+        requested = info_dict.get("requested_formats")
+        if not isinstance(requested, list) or len(requested) < 2:
+            return
+        streams: list[dict[str, object]] = []
+        seen: set[str] = set()
+        for fmt in requested:
+            if not isinstance(fmt, dict):
+                continue
+            fmt_id = str(fmt.get("format_id") or "").strip()
+            if not fmt_id or fmt_id in seen:
+                continue
+            seen.add(fmt_id)
+            expected = int(fmt.get("filesize") or fmt.get("filesize_approx") or 0)
+            streams.append({
+                "format_id": fmt_id,
+                "expected_bytes": max(0, expected),
+                "finished": False,
+            })
+        if len(streams) < 2:
+            return
+        existing_ids = [str(s["format_id"]) for s in self.planned_streams]
+        new_ids = [str(s["format_id"]) for s in streams]
+        if existing_ids != new_ids:
+            self.planned_streams = streams
+
+    @staticmethod
+    def _stream_weight(count: int, index: int) -> float:
+        if count == 2:
+            return 0.85 if index == 0 else 0.15
+        return 1.0 / float(count)
+
+    def _clamp(self, raw_percent: float) -> float:
+        clamped = min(100.0, max(self.max_percent, max(0.0, raw_percent)))
+        self.max_percent = clamped
+        return clamped
+
+    def update(self, event: dict[str, object]) -> dict[str, object]:
+        raw_status = str(event.get("status") or "downloading")
+        is_finished = raw_status == "finished"
+        total = int(event.get("total_bytes") or event.get("total_bytes_estimate") or 0)
+        downloaded = int(event.get("downloaded_bytes") or 0)
+        info_dict = event.get("info_dict")
+        format_id = ""
+        if isinstance(info_dict, dict):
+            self._sync_planned_streams(info_dict)
+            format_id = str(info_dict.get("format_id") or "").strip()
+
+        if len(self.planned_streams) >= 2 and format_id:
+            match_idx = next(
+                (i for i, stream in enumerate(self.planned_streams) if stream["format_id"] == format_id),
+                None,
+            )
+            if match_idx is not None:
+                for i in range(match_idx):
+                    self.planned_streams[i]["finished"] = True
+                if is_finished:
+                    self.planned_streams[match_idx]["finished"] = True
+                active = self.planned_streams[match_idx]
+                stream_frac = (
+                    1.0
+                    if active["finished"]
+                    else (min(1.0, max(0.0, float(downloaded) / float(total))) if total > 0 else 0.0)
+                )
+                all_known = all(int(stream["expected_bytes"]) > 0 for stream in self.planned_streams)
+                if all_known:
+                    combined_total = sum(int(stream["expected_bytes"]) for stream in self.planned_streams)
+                    completed = sum(
+                        stream_frac * int(stream["expected_bytes"])
+                        if i == match_idx
+                        else (int(stream["expected_bytes"]) if stream["finished"] else 0.0)
+                        for i, stream in enumerate(self.planned_streams)
+                    )
+                    out_bytes = min(combined_total, int(round(completed)))
+                    out_total = combined_total
+                    raw_percent = (completed * 100.0 / float(combined_total)) if combined_total > 0 else 0.0
+                else:
+                    count = len(self.planned_streams)
+                    raw_fraction = sum(
+                        self._stream_weight(count, i) * stream_frac
+                        if i == match_idx
+                        else (self._stream_weight(count, i) if stream["finished"] else 0.0)
+                        for i, stream in enumerate(self.planned_streams)
+                    )
+                    out_bytes = downloaded
+                    out_total = total
+                    raw_percent = raw_fraction * 100.0
+                self.media_finished = all(bool(stream["finished"]) for stream in self.planned_streams)
+                status = "finished" if self.media_finished else "downloading"
+                return {
+                    "status": status,
+                    "percent": self._clamp(raw_percent),
+                    "downloadedBytes": out_bytes,
+                    "totalBytes": out_total,
+                }
+
+        raw_percent = (float(downloaded) * 100.0 / float(total)) if total > 0 else (100.0 if is_finished else 0.0)
+        if is_finished and len(self.planned_streams) < 2 and total > 0:
+            self.media_finished = True
+        return {
+            "status": raw_status,
+            "percent": self._clamp(raw_percent),
+            "downloadedBytes": downloaded,
+            "totalBytes": total,
+        }
+
+
 def download(request: dict[str, object], progress_path: str, cancel_path: str) -> dict[str, object]:
     import yt_dlp
 
@@ -656,6 +1214,8 @@ def download(request: dict[str, object], progress_path: str, cancel_path: str) -
     album = str(request.get("album") or "")
     output_template = str(request["outputTemplate"])
     work_dir = pathlib.Path(output_template).parent
+    tracker = ProgressTracker()
+    post_emitted = False
 
     def event_display_title(event: dict[str, object]) -> str:
         info_dict = event.get("info_dict")
@@ -667,23 +1227,31 @@ def download(request: dict[str, object], progress_path: str, cancel_path: str) -
         return format_display_title(clean_author(info_dict), raw_title)
 
     def progress_hook(event: dict[str, object]) -> None:
+        nonlocal post_emitted
         if os.path.exists(cancel_path):
             raise yt_dlp.utils.DownloadError("Zownload cancellation requested")
-        total = event.get("total_bytes") or event.get("total_bytes_estimate") or 0
-        downloaded = event.get("downloaded_bytes") or 0
-        percent = float(downloaded) * 100.0 / float(total) if total else 0.0
+        title = event_display_title(event)
+        progress = tracker.update(event)
         append_progress(progress_path, {
-            "status": str(event.get("status") or "downloading"),
-            "percent": max(0.0, min(100.0, percent)),
-            "downloadedBytes": int(downloaded),
-            "totalBytes": int(total),
-            "title": event_display_title(event),
+            **progress,
+            "title": title,
         })
+        if tracker.media_finished and not post_emitted:
+            post_emitted = True
+            append_progress(progress_path, {
+                "status": "postProcessing",
+                "percent": 100.0,
+                "downloadedBytes": 0,
+                "totalBytes": 0,
+                "title": title,
+            })
 
     def postprocessor_hook(event: dict[str, object]) -> None:
+        nonlocal post_emitted
         if os.path.exists(cancel_path):
             raise yt_dlp.utils.DownloadError("Zownload cancellation requested")
-        if str(event.get("status") or "") == "started":
+        if tracker.media_finished and not post_emitted and str(event.get("status") or "") == "started":
+            post_emitted = True
             append_progress(progress_path, {
                 "status": "postProcessing",
                 "percent": 100.0,
@@ -723,11 +1291,30 @@ def download(request: dict[str, object], progress_path: str, cancel_path: str) -
                 info = None
                 source_path = None
         if not isinstance(info, dict):
-            with yt_dlp.YoutubeDL(options) as downloader:
-                info = downloader.extract_info(url, download=True)
-                if not isinstance(info, dict):
-                    raise RuntimeError("yt-dlp completed without returning an output file")
-                source_path = _resolve_downloaded_path(downloader, info)
+            try:
+                with yt_dlp.YoutubeDL(options) as downloader:
+                    info = downloader.extract_info(url, download=True)
+                    if not isinstance(info, dict):
+                        raise RuntimeError("yt-dlp completed without returning an output file")
+                    source_path = _resolve_downloaded_path(downloader, info)
+            except Exception as exc:
+                if os.path.exists(cancel_path) or error_code(exc, False) in (
+                    "disk_full",
+                    "permission_denied",
+                ):
+                    raise
+                target = _resolve_site_fallback(url, str(exc))
+                if target is None:
+                    raise
+                retry_options = dict(options)
+                if target.get("referer"):
+                    retry_options["http_headers"] = {"Referer": str(target["referer"])}
+                with yt_dlp.YoutubeDL(retry_options) as downloader:
+                    info = downloader.extract_info(str(target["url"]), download=True)
+                    if not isinstance(info, dict):
+                        raise RuntimeError("yt-dlp completed without returning an output file")
+                    _apply_fallback_metadata(info, target)
+                    source_path = _resolve_downloaded_path(downloader, info)
         if source_path is None or not source_path.is_file():
             raise RuntimeError("yt-dlp reported success but the output file is missing")
 
@@ -790,7 +1377,12 @@ def error_code(error: BaseException, cancelled: bool) -> str:
     message = str(error).lower()
     if "unsupported url" in message:
         return "unsupported_site"
-    if "private" in message or "login required" in message or "not available in your country" in message:
+    if (
+        "private" in message
+        or "login required" in message
+        or "not available in your country" in message
+        or "drm protected" in message
+    ):
         return "private_or_restricted"
     if "not found" in message or "404" in message or "no longer available" in message:
         return "not_found"

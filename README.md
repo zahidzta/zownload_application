@@ -17,14 +17,17 @@ Zownload is a simple, local, zero-telemetry app to download videos and audio as 
 Zownload supports hundreds of sites, including:
 
 - YouTube & YouTube Music
-- YouTube Music
 - Instagram
+- TikTok
+- Vimeo
+- Reddit
+- SoundCloud
 - X (Twitter)
 - Twitch
 - Facebook
 - Bandcamp
 - Dailymotion
-- ...and many more supported by `yt-dlp`.
+- ...and many more.
 
 ## Download
 

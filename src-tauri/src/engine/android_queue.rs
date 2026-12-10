@@ -541,6 +541,12 @@ impl<E: AndroidEngineBackend + 'static, S: AndroidEventSink + 'static> AndroidQu
             }
             if item.status == ItemStatus::Downloading {
                 item.status = ItemStatus::PostProcessing;
+                match &mut item.progress {
+                    Progress::Single { percent } => *percent = 100.0,
+                    Progress::Playlist {
+                        current_percent, ..
+                    } => *current_percent = 100.0,
+                }
                 self.set_phase(id, ItemStatus::PostProcessing);
                 changed = true;
             }
@@ -1530,6 +1536,7 @@ mod tests {
                     site: "Fixture".into(),
                     item_count: 2,
                     item_titles: vec!["Song".into(), "Song".into()],
+                    estimates: None,
                 },
                 entries: vec![
                     PlaylistEntry {

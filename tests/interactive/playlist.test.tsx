@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 zahidzta
 
 import { useState } from 'react'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test } from 'vitest'
 import type { AnalyzeResult } from '../../shared/contract'
@@ -82,4 +82,49 @@ test('duplicate and long titles stay distinct and a null image has a translated 
   expect(items[0].className).toContain('wrap-break-word')
   await user.click(screen.getByRole('button', { name: 'Switch to Spanish' }))
   expect(screen.getByRole('img', { name: 'Miniatura no disponible' })).toBeTruthy()
+})
+
+test('broken playlist thumbnail image falls back to translated placeholder', async () => {
+  const user = userEvent.setup()
+  const flowStore = createDownloadFlowStore(createSimulatorTransport())
+  render(<TestApp flowStore={flowStore} />)
+  const heading = await analyzePlaylist(user)
+  const img = heading.closest('section')?.querySelector('img')
+  expect(img).toBeTruthy()
+  fireEvent.error(img!)
+  expect(screen.getByRole('img', { name: 'Thumbnail unavailable' })).toBeTruthy()
+})
+
+test('playlist quality selector renders approximate size for max and min options', async () => {
+  const user = userEvent.setup()
+  const original = await createSimulatorTransport().call('analyze_url', { url: analysisUrls.playlist })
+  if (original.kind !== 'playlist') throw new Error('Expected playlist result')
+  const withSizes: AnalyzeResult = {
+    ...original,
+    estimates: [
+      { format: 'mp3', quality: { type: 'max' }, estimatedBytes: 120_000_000 },
+      { format: 'mp3', quality: { type: 'min' }, estimatedBytes: 48_000_000 },
+      { format: 'mp4', quality: { type: 'max' }, estimatedBytes: 1_500_000_000 },
+      { format: 'mp4', quality: { type: 'min' }, estimatedBytes: 250_000_000 },
+    ],
+  }
+  const simulator = createSimulatorTransport()
+  const call = simulator.call.bind(simulator)
+  const transport: AppTransport = {
+    ...simulator,
+    call: ((command, args) => command === 'analyze_url' ? Promise.resolve(withSizes) : call(command, args)) as AppTransport['call'],
+  }
+  render(<TestApp flowStore={createDownloadFlowStore(transport)} />)
+
+  await analyzePlaylist(user)
+  const mp3Quality = screen.getByRole('combobox', { name: 'Quality' }) as HTMLSelectElement
+  expect(mp3Quality.options[0].textContent).toBe('Max quality · ~120.0 MB')
+  expect(mp3Quality.options[1].textContent).toBe('Min quality · ~48.0 MB')
+
+  await user.click(screen.getByRole('button', { name: 'Back' }))
+  await user.click(screen.getByRole('radio', { name: 'MP4 (Video)' }))
+  await user.click(screen.getByRole('button', { name: 'Convert' }))
+  const mp4Quality = await screen.findByRole('combobox', { name: 'Quality' }) as HTMLSelectElement
+  expect(mp4Quality.options[0].textContent).toBe('Max quality · ~1.5 GB')
+  expect(mp4Quality.options[1].textContent).toBe('Min quality · ~250.0 MB')
 })

@@ -47,17 +47,26 @@ const QueueRow = memo(function QueueRow({ item, locale, busy, onPause, onResume,
   const canResume = paused
   const progress = item.progress
   const value = progress.kind === 'single' ? progress.percent : progress.currentPercent
-  const statusKey = `queue.${item.status}` as const
+  const displayStatus =
+    item.status === 'downloading' && percent(value) >= 100
+      ? 'postProcessing'
+      : item.status
+  const statusKey = `queue.${displayStatus}` as const
+  const showSpinner =
+    displayStatus === 'analyzing' ||
+    displayStatus === 'postProcessing' ||
+    displayStatus === 'packaging'
   return (
     <li className="min-w-0 list-none border-t border-border pt-3 first:border-t-0 first:pt-0 lg:pt-2.5">
       <p className="m-0 min-w-0 wrap-break-word text-body font-medium text-text-strong lg:text-small">{title}</p>
       <div className="mt-1 flex min-w-0 flex-wrap items-center justify-between gap-x-2 text-small">
         <span className={paused ? 'font-medium text-text-strong' : 'inline-flex items-center gap-1.5 text-text'}>
           {t(locale, statusKey)}
-          {item.status === 'analyzing' && (
+          {showSpinner && (
             <span
               aria-hidden="true"
-              data-analyzing-spinner="true"
+              data-analyzing-spinner={displayStatus === 'analyzing' ? 'true' : undefined}
+              data-status-spinner="true"
               className="inline-block size-3.5 shrink-0 animate-spin rounded-full border-2 border-[rgba(80,162,255,0.3)] border-t-accent-text"
             />
           )}

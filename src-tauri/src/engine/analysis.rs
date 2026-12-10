@@ -1,21 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 zahidzta
 
-//! Metadata-only yt-dlp analysis. The contract conversion deliberately omits
-//! size estimates: format transfer sizes do not reliably include merged audio
-//! or later MP3 copy/reencode decisions.
+//! Metadata-only yt-dlp analysis and approximate size estimation for quality selection.
 
 use super::{
     process::{RunError, Supervisor},
     EnginePaths,
 };
-use crate::contract::{AnalyzeResult, AppError, ErrorCode};
+use crate::contract::{
+    AnalyzeResult, AppError, AudioEstimateQuality, ErrorCode, PlaylistEstimate,
+    PlaylistEstimateQuality, SingleEstimate, VideoEstimateQuality,
+};
 pub use crate::playlist::{PlaylistEntry, PlaylistSnapshot, MAX_PLAYLIST_ENTRIES};
 use serde::{
     de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor},
     Deserialize,
 };
-use std::{collections::BTreeSet, ffi::OsString, fmt, sync::atomic::AtomicBool, time::Duration};
+use std::{
+    collections::BTreeSet,
+    ffi::OsString,
+    fmt,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 use url::Url;
 
 const ANALYSIS_TIMEOUT: Duration = Duration::from_secs(180);
@@ -46,14 +53,18 @@ fn parsed_url(input: &str) -> Result<Url, AppError> {
     Ok(parsed)
 }
 
+pub(super) fn is_youtube_url(url: &Url) -> bool {
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    host == "youtube.com" || host.ends_with(".youtube.com") || host == "youtu.be"
+}
+
 fn mode_for_url(url: &Url) -> Mode {
-    let host = url.host_str().unwrap_or_default();
-    let youtube = host == "youtube.com" || host.ends_with(".youtube.com") || host == "youtu.be";
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
     let watch_video = url.path() == "/watch"
         && url
             .query_pairs()
             .any(|(name, value)| name == "v" && !value.is_empty());
-    if youtube && (watch_video || host == "youtu.be") {
+    if is_youtube_url(url) && (watch_video || host == "youtu.be") {
         return Mode::Single;
     }
     // Other extractors can decide whether a URL is a video or a playlist.
@@ -62,6 +73,18 @@ fn mode_for_url(url: &Url) -> Mode {
 }
 
 fn arguments(paths: &EnginePaths, url: &str, mode: Mode) -> Vec<OsString> {
+    let skip_youtube_js = parsed_url(url).is_ok_and(|parsed| is_youtube_url(&parsed));
+    arguments_with_options(paths, url, mode, None, false, skip_youtube_js)
+}
+
+fn arguments_with_options(
+    paths: &EnginePaths,
+    url: &str,
+    mode: Mode,
+    referer: Option<&str>,
+    impersonate: bool,
+    skip_youtube_js: bool,
+) -> Vec<OsString> {
     let mut runtime = OsString::from("quickjs:");
     runtime.push(&paths.quickjs);
     let mut args = vec![
@@ -82,6 +105,18 @@ fn arguments(paths: &EnginePaths, url: &str, mode: Mode) -> Vec<OsString> {
         "--extractor-retries".into(),
         "0".into(),
     ];
+    if skip_youtube_js {
+        args.push("--extractor-args".into());
+        args.push("youtube:player_skip=js".into());
+    }
+    if impersonate {
+        args.push("--impersonate".into());
+        args.push("chrome".into());
+    }
+    if let Some(referer) = referer {
+        args.push("--referer".into());
+        args.push(referer.into());
+    }
     args.push(match mode {
         Mode::Single => "--no-playlist".into(),
         Mode::Playlist => "--flat-playlist".into(),
@@ -127,18 +162,79 @@ pub(crate) fn analyze_with_cache_data(
         let url = input.trim();
         let parsed = parsed_url(url)?;
         super::ensure_yt_dlp_cache_dir(paths);
-        let args = arguments(paths, url, mode_for_url(&parsed));
-        let output = supervisor
+        let impersonate = super::site_fallbacks::is_tiktok_url(&parsed);
+        let skip_youtube_js = is_youtube_url(&parsed);
+        let mode = mode_for_url(&parsed);
+        let args = arguments_with_options(paths, url, mode, None, impersonate, skip_youtube_js);
+        let mut output = supervisor
             .run(&paths.yt_dlp, &args, ANALYSIS_TIMEOUT, OUTPUT_LIMIT, cancel)
             .map_err(|error| {
                 broken = run_failure_is_breakage(&error);
                 process_error(error)
             })?;
-        if !output.status.success() {
-            broken = nonzero_is_breakage(output.status.code(), &output.stderr);
-            return Err(extraction_error(&output.stderr, output.status.code()));
+        if skip_youtube_js
+            && !output.status.success()
+            && !cancel.load(Ordering::SeqCst)
+            && !matches!(
+                extraction_error(&output.stderr, output.status.code()).code,
+                ErrorCode::NoInternet | ErrorCode::NotFound | ErrorCode::InvalidUrl
+            )
+        {
+            let retry_args = arguments_with_options(paths, url, mode, None, impersonate, false);
+            output = supervisor
+                .run(
+                    &paths.yt_dlp,
+                    &retry_args,
+                    ANALYSIS_TIMEOUT,
+                    OUTPUT_LIMIT,
+                    cancel,
+                )
+                .map_err(|error| {
+                    broken = run_failure_is_breakage(&error);
+                    process_error(error)
+                })?;
         }
-        let raw: RawInfo = serde_json::from_slice(&output.stdout).map_err(|error| {
+        let mut stdout_bytes = if output.status.success() {
+            output.stdout
+        } else {
+            if !cancel.load(Ordering::SeqCst) {
+                if let Some(target) = super::site_fallbacks::resolve_fallback(&parsed, &output.stderr)
+                {
+                    let retry_args = arguments_with_options(
+                        paths,
+                        &target.url,
+                        Mode::Single,
+                        target.referer.as_deref(),
+                        false,
+                        false,
+                    );
+                    let retry = supervisor
+                        .run(
+                            &paths.yt_dlp,
+                            &retry_args,
+                            ANALYSIS_TIMEOUT,
+                            OUTPUT_LIMIT,
+                            cancel,
+                        )
+                        .map_err(|error| {
+                            broken = run_failure_is_breakage(&error);
+                            process_error(error)
+                        })?;
+                    if !retry.status.success() {
+                        broken = nonzero_is_breakage(retry.status.code(), &retry.stderr);
+                        return Err(extraction_error(&retry.stderr, retry.status.code()));
+                    }
+                    super::site_fallbacks::patch_analysis_json(&retry.stdout, &target)
+                } else {
+                    broken = nonzero_is_breakage(output.status.code(), &output.stderr);
+                    return Err(extraction_error(&output.stderr, output.status.code()));
+                }
+            } else {
+                broken = nonzero_is_breakage(output.status.code(), &output.stderr);
+                return Err(extraction_error(&output.stderr, output.status.code()));
+            }
+        };
+        let mut raw: RawInfo = serde_json::from_slice(&stdout_bytes).map_err(|error| {
             if is_json_syntax_error(&error) {
                 broken = true;
             }
@@ -147,11 +243,39 @@ pub(crate) fn analyze_with_cache_data(
                 Some(format!("invalid analysis JSON: {error}")),
             )
         })?;
+        if skip_youtube_js
+            && !cancel.load(Ordering::SeqCst)
+            && matches!(nonempty_str(&raw.kind), None | Some("video"))
+            && raw
+                .formats
+                .as_deref()
+                .map_or(true, |formats| formats.iter().flatten().count() == 0)
+        {
+            let retry_args = arguments_with_options(paths, url, mode, None, impersonate, false);
+            let retry = supervisor
+                .run(
+                    &paths.yt_dlp,
+                    &retry_args,
+                    ANALYSIS_TIMEOUT,
+                    OUTPUT_LIMIT,
+                    cancel,
+                )
+                .map_err(|error| {
+                    broken = run_failure_is_breakage(&error);
+                    process_error(error)
+                })?;
+            if retry.status.success() {
+                if let Ok(full_raw) = serde_json::from_slice::<RawInfo>(&retry.stdout) {
+                    stdout_bytes = retry.stdout;
+                    raw = full_raw;
+                }
+            }
+        }
         let analyzed = parse_raw_result(url, &parsed, &raw)?;
         match analyzed {
             AnalyzeResult::Single { .. } => Ok(AnalyzedPayload {
                 result: analyzed,
-                single_json: Some(output.stdout),
+                single_json: Some(stdout_bytes),
                 playlist: None,
             }),
             AnalyzeResult::Playlist { .. } => {
@@ -378,6 +502,65 @@ where
     deserializer.deserialize_any(OptF64Visitor)
 }
 
+pub(super) fn deserialize_opt_u64<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    struct OptU64Visitor;
+
+    impl<'de> Visitor<'de> for OptU64Visitor {
+        type Value = Option<u64>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("an optional non-negative integer or ignored JSON value")
+        }
+
+        fn visit_u64<E: de::Error>(self, value: u64) -> Result<Self::Value, E> {
+            Ok(Some(value))
+        }
+
+        fn visit_i64<E: de::Error>(self, value: i64) -> Result<Self::Value, E> {
+            Ok(u64::try_from(value).ok())
+        }
+
+        fn visit_f64<E: de::Error>(self, value: f64) -> Result<Self::Value, E> {
+            if value.is_finite() && value >= 0.0 && value <= u64::MAX as f64 {
+                Ok(Some(value.round() as u64))
+            } else {
+                Ok(None)
+            }
+        }
+
+        fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+    }
+
+    deserializer.deserialize_any(OptU64Visitor)
+}
+
 pub(super) fn deserialize_opt_vec<'de, D, T>(
     deserializer: D,
 ) -> Result<Option<Vec<Option<T>>>, D::Error>
@@ -452,9 +635,21 @@ pub(super) struct RawFormat {
     #[serde(default, deserialize_with = "deserialize_opt_string")]
     pub vcodec: Option<String>,
     #[serde(default, deserialize_with = "deserialize_opt_string")]
+    pub acodec: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
     pub ext: Option<String>,
     #[serde(default, deserialize_with = "deserialize_opt_u32")]
     pub height: Option<u32>,
+    #[serde(default, deserialize_with = "deserialize_opt_u64")]
+    pub filesize: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_opt_u64")]
+    pub filesize_approx: Option<u64>,
+    #[serde(default, deserialize_with = "deserialize_opt_f64")]
+    pub tbr: Option<f64>,
+    #[serde(default, deserialize_with = "deserialize_opt_f64")]
+    pub vbr: Option<f64>,
+    #[serde(default, deserialize_with = "deserialize_opt_f64")]
+    pub abr: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -483,6 +678,8 @@ struct RawPlaylistEntry {
     thumbnail: Option<String>,
     #[serde(default, deserialize_with = "deserialize_opt_vec")]
     thumbnails: Option<Vec<Option<RawThumbnail>>>,
+    #[serde(default, deserialize_with = "deserialize_opt_f64")]
+    duration: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -513,6 +710,62 @@ struct RawInfo {
     formats: Option<Vec<Option<RawFormat>>>,
     #[serde(default, deserialize_with = "deserialize_opt_vec")]
     entries: Option<Vec<Option<RawPlaylistEntry>>>,
+}
+
+fn percent_decode_segment(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (
+                (bytes[i + 1] as char).to_digit(16),
+                (bytes[i + 2] as char).to_digit(16),
+            ) {
+                out.push(((hi << 4) | lo) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| input.to_owned())
+}
+
+fn title_from_entry_url(raw_url: &str) -> Option<String> {
+    let parsed = Url::parse(raw_url).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    let segment = parsed
+        .path_segments()?
+        .rev()
+        .find(|seg| !seg.trim().is_empty())?;
+    if matches!(segment, "watch" | "video" | "embed")
+        || segment.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let decoded = percent_decode_segment(segment);
+    let normalized = decoded
+        .replace(['-', '_'], " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if normalized.is_empty() {
+        None
+    } else {
+        Some(normalized)
+    }
+}
+
+fn entry_display_title(entry: &RawPlaylistEntry) -> Option<String> {
+    nonempty_str(&entry.title)
+        .map(str::to_owned)
+        .or_else(|| nonempty_str(&entry.url).and_then(title_from_entry_url))
+        .or_else(|| nonempty_str(&entry.webpage_url).and_then(title_from_entry_url))
+        .or_else(|| nonempty_str(&entry.id).map(str::to_owned))
 }
 
 fn parse_raw_playlist_snapshot(raw: &RawInfo) -> Result<(String, PlaylistSnapshot), AppError> {
@@ -549,14 +802,12 @@ fn parse_raw_playlist_snapshot(raw: &RawInfo) -> Result<(String, PlaylistSnapsho
                 Some(format!("entry {} is a nested playlist", index + 1)),
             ));
         }
-        let title = nonempty_str(&entry.title)
-            .or_else(|| nonempty_str(&entry.id))
-            .ok_or_else(|| {
-                AppError::new(
-                    ErrorCode::Unknown,
-                    Some(format!("entry {} has no title", index + 1)),
-                )
-            })?;
+        let title = entry_display_title(entry).ok_or_else(|| {
+            AppError::new(
+                ErrorCode::Unknown,
+                Some(format!("entry {} has no title", index + 1)),
+            )
+        })?;
         // Flat generic playlists can put the playlist page in webpage_url for every
         // entry. An absolute entry URL is the executable target in that case.
         let candidate = nonempty_str(&entry.url)
@@ -587,7 +838,7 @@ fn parse_raw_playlist_snapshot(raw: &RawInfo) -> Result<(String, PlaylistSnapsho
         parsed_url(&candidate)?;
         entries.push(PlaylistEntry {
             url: candidate,
-            title: title.to_owned(),
+            title,
         });
     }
     let snapshot = PlaylistSnapshot {
@@ -676,6 +927,7 @@ pub(super) fn extraction_error(stderr: &[u8], status: Option<i32>) -> AppError {
         "geo-restricted",
         "not available in your country",
         "sign in to confirm your age",
+        "drm protected",
     ]
     .iter()
     .any(|pattern| diagnostic.contains(pattern))
@@ -749,18 +1001,57 @@ fn site(raw: &RawInfo, url: &Url) -> String {
     }
 }
 
+fn is_placeholder_thumbnail(url: &str) -> bool {
+    url.to_ascii_lowercase().contains("/no_thumbnail.jpg")
+}
+
+fn is_unverified_yt_playlist_maxres(url: &str) -> bool {
+    let Ok(parsed) = Url::parse(url) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    if !host.to_ascii_lowercase().ends_with("ytimg.com") || parsed.query().is_some() {
+        return false;
+    }
+    let path = parsed.path().to_ascii_lowercase();
+    path.contains("/s_p/")
+        && (path.ends_with("/maxresdefault.jpg") || path.ends_with("/maxresdefault.webp"))
+}
+
 fn cover_from_fields(
     thumbnail: &Option<String>,
     thumbnails: &Option<Vec<Option<RawThumbnail>>>,
 ) -> Option<String> {
-    if let Some(image) = nonempty_str(thumbnail) {
+    if let Some(image) = nonempty_str(thumbnail)
+        .filter(|image| !is_placeholder_thumbnail(image) && !is_unverified_yt_playlist_maxres(image))
+    {
+        return Some(image.to_owned());
+    }
+    if let Some(verified) = thumbnails.as_deref().and_then(|list| {
+        list.iter().rev().find_map(|item| {
+            item.as_ref()
+                .and_then(|thumb| nonempty_str(&thumb.url))
+                .filter(|image| {
+                    !is_placeholder_thumbnail(image) && !is_unverified_yt_playlist_maxres(image)
+                })
+        })
+    }) {
+        return Some(verified.to_owned());
+    }
+    if let Some(image) = nonempty_str(thumbnail).filter(|image| !is_placeholder_thumbnail(image)) {
         return Some(image.to_owned());
     }
     thumbnails
         .as_deref()?
         .iter()
         .rev()
-        .find_map(|item| item.as_ref().and_then(|thumb| nonempty_str(&thumb.url)))
+        .find_map(|item| {
+            item.as_ref()
+                .and_then(|thumb| nonempty_str(&thumb.url))
+                .filter(|image| !is_placeholder_thumbnail(image))
+        })
         .map(str::to_owned)
 }
 
@@ -792,6 +1083,133 @@ fn duration_seconds(duration: Option<f64>) -> u64 {
     }
 }
 
+fn format_bytes(format: &RawFormat, duration_sec: u64, audio_only: bool) -> Option<u64> {
+    if let Some(size) = format.filesize.filter(|&bytes| bytes > 0) {
+        return Some(size);
+    }
+    if let Some(size) = format.filesize_approx.filter(|&bytes| bytes > 0) {
+        return Some(size);
+    }
+    if duration_sec == 0 {
+        return None;
+    }
+    let kbps = if audio_only {
+        format.abr.or(format.tbr)
+    } else {
+        format.tbr.or(format.vbr)
+    }
+    .filter(|rate| rate.is_finite() && *rate > 0.0)?;
+    Some(((kbps * 1000.0 / 8.0) * duration_sec as f64).round() as u64)
+}
+
+fn single_estimates(
+    formats: Option<&[Option<RawFormat>]>,
+    duration_sec: u64,
+    heights: &[u32],
+    audio_bitrates: &[u32],
+) -> Option<Vec<SingleEstimate>> {
+    let valid_formats: Vec<&RawFormat> = formats
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|format| nonempty_str(&format.ext) != Some("mhtml"))
+        .collect();
+    let best_audio_bytes = valid_formats
+        .iter()
+        .filter(|format| {
+            nonempty_str(&format.vcodec) == Some("none")
+                && nonempty_str(&format.acodec) != Some("none")
+        })
+        .filter_map(|format| format_bytes(format, duration_sec, true))
+        .max();
+
+    let mut estimates = Vec::new();
+    if duration_sec > 0 {
+        for &bitrate in audio_bitrates {
+            estimates.push(SingleEstimate::Mp3 {
+                quality: AudioEstimateQuality::Audio { bitrate },
+                estimated_bytes: u64::from(bitrate) * 125 * duration_sec,
+            });
+        }
+    } else if let Some(audio_bytes) = best_audio_bytes {
+        for &bitrate in audio_bitrates {
+            estimates.push(SingleEstimate::Mp3 {
+                quality: AudioEstimateQuality::Audio { bitrate },
+                estimated_bytes: audio_bytes,
+            });
+        }
+    }
+
+    for &height in heights {
+        let best_total = valid_formats
+            .iter()
+            .filter(|format| {
+                nonempty_str(&format.vcodec) != Some("none") && format.height == Some(height)
+            })
+            .filter_map(|format| {
+                let video_bytes = format_bytes(format, duration_sec, false)?;
+                if nonempty_str(&format.acodec) == Some("none") {
+                    Some(video_bytes + best_audio_bytes.unwrap_or(0))
+                } else {
+                    Some(video_bytes)
+                }
+            })
+            .max();
+        if let Some(estimated_bytes) = best_total.filter(|&bytes| bytes > 0) {
+            estimates.push(SingleEstimate::Mp4 {
+                quality: VideoEstimateQuality::Video { height },
+                estimated_bytes,
+            });
+        }
+    }
+
+    (!estimates.is_empty()).then_some(estimates)
+}
+
+fn playlist_estimates(
+    entries: &[Option<RawPlaylistEntry>],
+    item_count: u32,
+    fallback_duration: Option<f64>,
+) -> Option<Vec<PlaylistEstimate>> {
+    let durations: Vec<f64> = entries
+        .iter()
+        .flatten()
+        .filter_map(|entry| entry.duration)
+        .filter(|duration| duration.is_finite() && *duration > 0.0)
+        .collect();
+    let total_duration_sec = if !durations.is_empty() && item_count > 0 {
+        if durations.len() == entries.len() && usize::try_from(item_count).ok() <= Some(entries.len()) {
+            durations.iter().sum::<f64>().round() as u64
+        } else {
+            let avg = durations.iter().sum::<f64>() / durations.len() as f64;
+            (avg * f64::from(item_count)).round() as u64
+        }
+    } else {
+        duration_seconds(fallback_duration)
+    };
+    if total_duration_sec == 0 {
+        return None;
+    }
+    Some(vec![
+        PlaylistEstimate::Mp3 {
+            quality: PlaylistEstimateQuality::Max,
+            estimated_bytes: total_duration_sec * 40_000,
+        },
+        PlaylistEstimate::Mp3 {
+            quality: PlaylistEstimateQuality::Min,
+            estimated_bytes: total_duration_sec * 16_000,
+        },
+        PlaylistEstimate::Mp4 {
+            quality: PlaylistEstimateQuality::Max,
+            estimated_bytes: total_duration_sec * 312_500,
+        },
+        PlaylistEstimate::Mp4 {
+            quality: PlaylistEstimateQuality::Min,
+            estimated_bytes: total_duration_sec * 31_250,
+        },
+    ])
+}
+
 fn parse_raw_result(input_url: &str, url: &Url, raw: &RawInfo) -> Result<AnalyzeResult, AppError> {
     let title = nonempty_str(&raw.title)
         .ok_or_else(|| AppError::new(ErrorCode::Unknown, Some("analysis has no title".into())))?
@@ -808,8 +1226,7 @@ fn parse_raw_result(input_url: &str, url: &Url, raw: &RawInfo) -> Result<Analyze
             .map(|(index, entry)| {
                 entry
                     .as_ref()
-                    .and_then(|item| nonempty_str(&item.title).or_else(|| nonempty_str(&item.id)))
-                    .map(str::to_owned)
+                    .and_then(entry_display_title)
                     .unwrap_or_else(|| format!("Item {}", index + 1))
             })
             .collect::<Vec<_>>();
@@ -817,9 +1234,9 @@ fn parse_raw_result(input_url: &str, url: &Url, raw: &RawInfo) -> Result<Analyze
             .map_err(|_| AppError::new(ErrorCode::Unknown, Some("playlist is too large".into())))?;
         let thumbnail = cover_from_fields(&raw.thumbnail, &raw.thumbnails).or_else(|| {
             entries
-                .first()
-                .and_then(|entry| entry.as_ref())
-                .and_then(|entry| cover_from_fields(&entry.thumbnail, &entry.thumbnails))
+                .iter()
+                .flatten()
+                .find_map(|entry| cover_from_fields(&entry.thumbnail, &entry.thumbnails))
         });
         Ok(AnalyzeResult::Playlist {
             url: input_url.to_owned(),
@@ -829,18 +1246,28 @@ fn parse_raw_result(input_url: &str, url: &Url, raw: &RawInfo) -> Result<Analyze
             site,
             item_count,
             item_titles,
+            estimates: playlist_estimates(entries, item_count, raw.duration),
         })
     } else if matches!(nonempty_str(&raw.kind), None | Some("video")) {
+        let duration_sec = duration_seconds(raw.duration);
+        let heights = video_heights(raw.formats.as_deref());
+        let audio_output_bitrates = vec![320, 256, 192, 128];
+        let estimates = single_estimates(
+            raw.formats.as_deref(),
+            duration_sec,
+            &heights,
+            &audio_output_bitrates,
+        );
         Ok(AnalyzeResult::Single {
             url: input_url.to_owned(),
             title,
             author,
             thumbnail: cover_from_fields(&raw.thumbnail, &raw.thumbnails),
-            duration_sec: duration_seconds(raw.duration),
+            duration_sec,
             site,
-            video_heights: video_heights(raw.formats.as_deref()),
-            audio_output_bitrates: vec![320, 256, 192, 128],
-            estimates: None,
+            video_heights: heights,
+            audio_output_bitrates,
+            estimates,
         })
     } else {
         Err(AppError::new(
@@ -918,7 +1345,22 @@ mod tests {
         assert_eq!(value["site"], "YouTube");
         assert_eq!(value["videoHeights"], json!([720, 360, 144]));
         assert_eq!(value["audioOutputBitrates"], json!([320, 256, 192, 128]));
-        assert!(value.get("estimates").is_none());
+        let estimates = value["estimates"].as_array().expect("single estimates populated");
+        assert!(estimates.contains(&json!({
+            "format": "mp3",
+            "quality": { "type": "audio", "bitrate": 320 },
+            "estimatedBytes": 600_000
+        })));
+        assert!(estimates.contains(&json!({
+            "format": "mp4",
+            "quality": { "type": "video", "height": 144 },
+            "estimatedBytes": 349_557
+        })));
+        assert!(estimates.contains(&json!({
+            "format": "mp4",
+            "quality": { "type": "video", "height": 720 },
+            "estimatedBytes": 3_090_522
+        })));
     }
 
     #[test]
@@ -1160,5 +1602,193 @@ mod tests {
         let mut broken = false;
         assert!(parse_playlist_snapshot_classified(b"{not json", &mut broken).is_err());
         assert!(broken);
+    }
+
+    #[test]
+    fn youtube_playlist_thumbnail_skips_unsigned_s_p_maxres_and_placeholders() {
+        let thumbs = Some(vec![
+            Some(RawThumbnail {
+                url: Some("https://i9.ytimg.com/s_p/OLAK5uy_nlWy/mqdefault.jpg?sqp=1&rs=1".into()),
+            }),
+            Some(RawThumbnail {
+                url: Some("https://i9.ytimg.com/s_p/OLAK5uy_nlWy/sddefault.jpg?sqp=1&rs=1".into()),
+            }),
+            Some(RawThumbnail {
+                url: Some("https://i9.ytimg.com/s_p/OLAK5uy_nlWy/maxresdefault.jpg".into()),
+            }),
+            Some(RawThumbnail {
+                url: Some("https://i.ytimg.com/vi/abc/no_thumbnail.jpg".into()),
+            }),
+        ]);
+        assert_eq!(
+            cover_from_fields(&None, &thumbs).as_deref(),
+            Some("https://i9.ytimg.com/s_p/OLAK5uy_nlWy/sddefault.jpg?sqp=1&rs=1")
+        );
+    }
+
+    #[test]
+    fn playlist_cover_scans_past_first_entry_when_needed() {
+        let value = json!({
+            "_type": "playlist",
+            "title": "Mix",
+            "entries": [
+                {"title": "First", "url": "https://example.com/1"},
+                {"title": "Second", "url": "https://example.com/2", "thumbnail": "https://example.com/cover2.jpg"}
+            ]
+        });
+        let parsed = parse_result(PLAYLIST_URL, &serde_json::to_vec(&value).unwrap()).unwrap();
+        let out = serde_json::to_value(parsed).unwrap();
+        assert_eq!(out["thumbnail"], "https://example.com/cover2.jpg");
+    }
+
+    #[test]
+    fn soundcloud_flat_playlist_derives_readable_titles_from_slugs() {
+        let value = json!({
+            "_type": "playlist",
+            "title": "devorarte",
+            "extractor_key": "SoundcloudSet",
+            "entries": [
+                {"_type": "url_transparent", "id": "2388331362", "title": null, "url": "https://soundcloud.com/tevienunplanetario/devorarte"},
+                {"_type": "url_transparent", "id": "2388331302", "title": null, "url": "https://soundcloud.com/tevienunplanetario/cuerpo-frio"},
+                {"_type": "url_transparent", "id": "2364933083", "title": null, "webpage_url": "https://soundcloud.com/tevienunplanetario/perdon%20final"}
+            ]
+        });
+        let bytes = serde_json::to_vec(&value).unwrap();
+        let analyzed = parse_result(
+            "https://soundcloud.com/tevienunplanetario/sets/devorarte-1",
+            &bytes,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_value(analyzed).unwrap()["itemTitles"],
+            json!(["devorarte", "cuerpo frio", "perdon final"])
+        );
+        let (_, snapshot) = parse_playlist_snapshot(&bytes).unwrap();
+        assert_eq!(snapshot.entries[1].title, "cuerpo frio");
+        assert_eq!(snapshot.entries[2].title, "perdon final");
+    }
+
+    #[test]
+    fn drm_error_is_classified_as_private_or_restricted() {
+        let error = extraction_error(
+            b"ERROR: [soundcloud] 2388331362: This video is DRM protected",
+            Some(1),
+        );
+        assert_eq!(error.code, ErrorCode::PrivateOrRestricted);
+    }
+
+    #[test]
+    fn tiktok_analysis_args_include_impersonate_chrome() {
+        let paths = EnginePaths {
+            yt_dlp: PathBuf::from(r"C:\App Data\engine\yt-dlp.exe"),
+            ffmpeg: PathBuf::from(r"C:\App Data\engine\ffmpeg.exe"),
+            quickjs: PathBuf::from(r"C:\App Data\engine\qjs.exe"),
+            #[cfg(target_os = "macos")]
+            ffprobe: PathBuf::from(r"C:\App Data\engine\ffprobe"),
+        };
+        let url = "https://www.tiktok.com/@hidrocom.mx/video/7284310556939521286";
+        let parsed = parsed_url(url).unwrap();
+        let args = arguments_with_options(
+            &paths,
+            url,
+            mode_for_url(&parsed),
+            None,
+            super::super::site_fallbacks::is_tiktok_url(&parsed),
+            false,
+        );
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == [OsString::from("--impersonate"), OsString::from("chrome")]));
+    }
+
+    #[test]
+    fn youtube_host_detection_and_player_skip_args_are_targeted() {
+        for yt in [
+            "https://www.youtube.com/watch?v=uW13KuRrg1g",
+            "https://music.youtube.com/playlist?list=OLAK5uy_123",
+            "https://youtu.be/uW13KuRrg1g",
+        ] {
+            assert!(is_youtube_url(&parsed_url(yt).unwrap()), "expected YT: {yt}");
+        }
+        for other in [
+            "https://vimeo.com/freewill/jazzinfernal",
+            "https://notyoutube.com/watch?v=1",
+            "https://soundcloud.com/artist/track",
+        ] {
+            assert!(!is_youtube_url(&parsed_url(other).unwrap()), "unexpected YT: {other}");
+        }
+
+        let paths = EnginePaths {
+            yt_dlp: PathBuf::from(r"C:\App Data\engine\yt-dlp.exe"),
+            ffmpeg: PathBuf::from(r"C:\App Data\engine\ffmpeg.exe"),
+            quickjs: PathBuf::from(r"C:\App Data\engine\qjs.exe"),
+            #[cfg(target_os = "macos")]
+            ffprobe: PathBuf::from(r"C:\App Data\engine\ffprobe"),
+        };
+        let yt_args = arguments(&paths, "https://www.youtube.com/watch?v=uW13KuRrg1g", Mode::Single);
+        assert!(yt_args
+            .windows(2)
+            .any(|pair| pair == [OsString::from("--extractor-args"), OsString::from("youtube:player_skip=js")]));
+        assert!(yt_args
+            .windows(2)
+            .any(|pair| pair == [OsString::from("--retries"), OsString::from("0")]));
+        assert!(yt_args
+            .windows(2)
+            .any(|pair| pair == [OsString::from("--extractor-retries"), OsString::from("0")]));
+
+        let vimeo_args = arguments(&paths, "https://vimeo.com/123", Mode::Single);
+        assert!(!vimeo_args.contains(&OsString::from("--extractor-args")));
+    }
+
+    #[test]
+    fn hls_bitrate_and_playlist_duration_estimates() {
+        let hls_single = json!({
+            "title": "HLS Stream",
+            "duration": 100.0,
+            "formats": [
+                { "height": 720, "vcodec": "avc1", "acodec": "none", "tbr": 1000.0 },
+                { "vcodec": "none", "acodec": "mp4a", "abr": 128.0 }
+            ]
+        });
+        let single = parse_result(SINGLE_URL, &serde_json::to_vec(&hls_single).unwrap()).unwrap();
+        let single_val = serde_json::to_value(single).unwrap();
+        let single_est = single_val["estimates"].as_array().unwrap();
+        assert!(single_est.contains(&json!({
+            "format": "mp4",
+            "quality": { "type": "video", "height": 720 },
+            "estimatedBytes": 14_100_000
+        })));
+
+        let playlist_entries = json!({
+            "_type": "playlist",
+            "title": "Album",
+            "entries": [
+                { "title": "Track 1", "url": "https://example.com/1", "duration": 120.0 },
+                { "title": "Track 2", "url": "https://example.com/2", "duration": 180.0 }
+            ]
+        });
+        let playlist = parse_result(PLAYLIST_URL, &serde_json::to_vec(&playlist_entries).unwrap()).unwrap();
+        let playlist_val = serde_json::to_value(playlist).unwrap();
+        assert_eq!(
+            playlist_val["estimates"],
+            json!([
+                { "format": "mp3", "quality": { "type": "max" }, "estimatedBytes": 300 * 40_000 },
+                { "format": "mp3", "quality": { "type": "min" }, "estimatedBytes": 300 * 16_000 },
+                { "format": "mp4", "quality": { "type": "max" }, "estimatedBytes": 300 * 312_500 },
+                { "format": "mp4", "quality": { "type": "min" }, "estimatedBytes": 300 * 31_250 }
+            ])
+        );
+
+        let playlist_top_duration = json!({
+            "_type": "playlist",
+            "title": "Album Fallback",
+            "duration": 60.0,
+            "entries": [
+                { "title": "Track 1", "url": "https://example.com/1" }
+            ]
+        });
+        let fallback = parse_result(PLAYLIST_URL, &serde_json::to_vec(&playlist_top_duration).unwrap()).unwrap();
+        let fallback_val = serde_json::to_value(fallback).unwrap();
+        assert!(fallback_val["estimates"].as_array().is_some_and(|arr| arr.len() == 4));
     }
 }
