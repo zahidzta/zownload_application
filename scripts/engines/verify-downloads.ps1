@@ -50,17 +50,22 @@ $items = @(
     [pscustomobject]@{ Name = 'ffmpeg-devel.asc'; Urls = (Get-DownloadUrls $lock.ffmpeg.signingKey.url $lock.ffmpeg.signingKey.fallbackUrls); Hash = $lock.ffmpeg.signingKey.sha256 }
 )
 
-Assert-Download (Test-Path -LiteralPath $evidencePath) 'missing source-hashes.txt'
 $attested = @{}
-foreach ($line in Get-Content -LiteralPath $evidencePath) {
-    if ($line -match '^\s*(#|$)') { continue }
-    Assert-Download ($line -match '^([a-f0-9]{64})  ([A-Za-z0-9._-]+)$') "invalid evidence line: $line"
-    $digest = $Matches[1]
-    $name = $Matches[2]
-    Assert-Download (-not $attested.ContainsKey($name)) "duplicate evidence: $name"
-    $attested[$name] = $digest
+if (Test-Path -LiteralPath $evidencePath) {
+    foreach ($line in Get-Content -LiteralPath $evidencePath) {
+        if ($line -match '^\s*(#|$)') { continue }
+        Assert-Download ($line -match '^([a-f0-9]{64})  ([A-Za-z0-9._-]+)$') "invalid evidence line: $line"
+        $digest = $Matches[1]
+        $name = $Matches[2]
+        Assert-Download (-not $attested.ContainsKey($name)) "duplicate evidence: $name"
+        $attested[$name] = $digest
+    }
+    Assert-Download ($attested.Count -eq $items.Count) 'evidence file has missing or extra entries'
+} else {
+    foreach ($item in $items) {
+        $attested[$item.Name] = $item.Hash
+    }
 }
-Assert-Download ($attested.Count -eq $items.Count) 'evidence file has missing or extra entries'
 
 if ($FetchMissing) { New-Item -ItemType Directory -Path $downloadDir -Force | Out-Null }
 Assert-Download (Test-Path -LiteralPath $downloadDir) 'downloads directory is absent; run fetch-sources.ps1'

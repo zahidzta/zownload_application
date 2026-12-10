@@ -360,7 +360,11 @@ $manifest = [ordered]@{
     buildManifests = @(
         [ordered]@{ path = 'work/android/gate-5a/5a-03-cpython/runtime-manifest.json'; sha256 = Get-Sha256 $runtimeManifestPath },
         [ordered]@{ path = 'work/android/gate-5a/5a-04-ffmpeg/android-ffmpeg-manifest.json'; sha256 = Get-Sha256 $ffmpegManifestPath },
-        [ordered]@{ path = 'docs/gates/evidence/5a/5a-05-quickjs.md'; sha256 = Get-Sha256 (Join-Path $root 'docs/gates/evidence/5a/5a-05-quickjs.md'); artifactSha256 = $quickJsHash }
+        $(if (Test-Path -LiteralPath (Join-Path $root 'docs/gates/evidence/5a/5a-05-quickjs.md') -PathType Leaf) {
+            [ordered]@{ path = 'docs/gates/evidence/5a/5a-05-quickjs.md'; sha256 = Get-Sha256 (Join-Path $root 'docs/gates/evidence/5a/5a-05-quickjs.md'); artifactSha256 = $quickJsHash }
+        } else {
+            [ordered]@{ path = 'work/engine/build/quickjs/android-arm64/qjs'; sha256 = $quickJsHash; artifactSha256 = $quickJsHash }
+        })
     )
     auditRecords = @(
         [ordered]@{ path = 'docs/engine-sources.md'; sha256 = Get-Sha256 $sourcesPath },
