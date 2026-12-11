@@ -75,11 +75,20 @@ Download the single **`Zownload_<version>_arm64-v8a.apk`** from [GitHub Releases
 
 ## Contributing
 
-Contributions are welcome—especially if you have a Mac and want to help build, test, and validate a **macOS** release.
+Contributions are welcome! To get started quickly:
 
+- **Architecture & contributor guide:** Read [architecture.md](architecture.md) — or pass [architecture.md](architecture.md) directly to your favorite AI coding assistant — to understand the project layout, contracts, desktop/Android engines, and test commands so you can start building right away.
 - Build environment and pinned versions: [docs/toolchain.md](docs/toolchain.md)
 - Engine build recipes: [docs/engine-builds.md](docs/engine-builds.md)
 - macOS packaging scripts: `scripts/macos-release/`
+
+### macOS checks (disabled by default)
+
+Because a macOS build is deferred post-v1 (lack of Mac hardware for testing), **macOS CI checks are disabled for automatic `push` and `pull_request` triggers** and must be activated manually:
+
+- **Run once via GitHub UI:** Open **Actions → `Gate 4B macOS runtime` → Run workflow** and choose your branch (see [.github/workflows/gate-4b-runtime.yml](.github/workflows/gate-4b-runtime.yml)).
+- **Run once via GitHub CLI:** `gh workflow run gate-4b-runtime.yml --ref <branch>` (or trigger [.github/workflows/macos-release.yml](.github/workflows/macos-release.yml) for macOS `.dmg`/`.app` packaging checks).
+- **Re-enable automatic CI:** Add `push:` and/or `pull_request:` under `on:` in [.github/workflows/gate-4b-runtime.yml](.github/workflows/gate-4b-runtime.yml) (see [architecture.md](architecture.md#5-ci-workflows--macos-checks-disabled-by-default) for full details and remaining macOS release touchpoints).
 
 ## Privacy and legal notice
 
