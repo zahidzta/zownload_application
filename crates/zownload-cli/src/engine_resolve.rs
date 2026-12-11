@@ -45,7 +45,8 @@ pub fn desktop_engine_dir() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     let base = env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
     #[cfg(target_os = "macos")]
-    let base = env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))?;
+    let base =
+        env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))?;
     #[cfg(all(unix, not(target_os = "macos")))]
     let base = env::var_os("XDG_DATA_HOME")
         .filter(|value| !value.is_empty())
@@ -88,10 +89,7 @@ pub fn probe_existing_engine(
     if let Some(dir) = effective_explicit_dir(explicit) {
         let paths = paths_for_dir(&dir, &cache_dir);
         if !binaries_exist(&paths) {
-            return Err(format!(
-                "engine binaries not found in '{}'",
-                dir.display()
-            ));
+            return Err(format!("engine binaries not found in '{}'", dir.display()));
         }
         engine::health_check(&paths).map_err(|reason| {
             format!(
@@ -162,8 +160,8 @@ mod tests {
     #[test]
     fn explicit_engine_dir_errors_without_falling_back() {
         let root = env::temp_dir().join(format!("zownload-cli-eng-{}", uuid::Uuid::new_v4()));
-        let err = probe_existing_engine(Some(&root.join("missing")), &root.join("data"))
-            .unwrap_err();
+        let err =
+            probe_existing_engine(Some(&root.join("missing")), &root.join("data")).unwrap_err();
         assert!(err.contains("engine binaries not found"));
         assert!(err.contains("missing"));
     }

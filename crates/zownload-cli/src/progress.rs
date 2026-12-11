@@ -35,10 +35,11 @@ impl FileDownloadBar {
         let bar = match total {
             Some(len) if len > 0 => {
                 let pb = ProgressBar::new(len);
-                let style =
-                    ProgressStyle::with_template("{msg} [{bar:25}] {percent:>3}% {bytes}/{total_bytes}")
-                        .unwrap_or_else(|_| ProgressStyle::default_bar())
-                        .progress_chars("=> ");
+                let style = ProgressStyle::with_template(
+                    "{msg} [{bar:25}] {percent:>3}% {bytes}/{total_bytes}",
+                )
+                .unwrap_or_else(|_| ProgressStyle::default_bar())
+                .progress_chars("=> ");
                 pb.set_style(style);
                 pb
             }

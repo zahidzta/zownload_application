@@ -17,12 +17,12 @@ pub(crate) mod android_zip;
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "android"))]
 pub mod app_update;
 mod commands;
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+pub use zownload_core::engine;
 pub use zownload_core::{
     contract, diagnostics, format_display_title, persistence, playlist, strip_media_extension,
     AnalysisCache, ANALYSIS_CACHE_TTL,
 };
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-pub use zownload_core::engine;
 #[cfg(target_os = "android")]
 #[path = "engine/android.rs"]
 pub mod engine;

@@ -213,11 +213,7 @@ impl ReleaseClient {
         })
     }
 
-    pub fn update_info(
-        &self,
-        data: &Path,
-        latest: &str,
-    ) -> Result<EngineUpdateInfo, String> {
+    pub fn update_info(&self, data: &Path, latest: &str) -> Result<EngineUpdateInfo, String> {
         let manifest = read_manifest(data)?;
         let failed = newer(latest, &manifest.yt_dlp.version)
             && manifest.failed_versions.contains(&latest.to_owned());
@@ -253,11 +249,7 @@ impl ReleaseClient {
 
     /// Startup checks update the clock before contacting GitHub, so a network
     /// failure does not cause a request every time the app is opened.
-    pub fn startup_check(
-        &self,
-        data: &Path,
-        now: time::OffsetDateTime,
-    ) -> Result<bool, String> {
+    pub fn startup_check(&self, data: &Path, now: time::OffsetDateTime) -> Result<bool, String> {
         if !record_daily_check(data, now)? {
             return Ok(false);
         }
@@ -273,11 +265,7 @@ impl ReleaseClient {
 
     /// A failed release is excluded from automatic checks. The Settings action
     /// can claim exactly one retry, persisted before any download starts.
-    pub fn update_manually(
-        &self,
-        data: &Path,
-        candidate: &Candidate,
-    ) -> Result<bool, String> {
+    pub fn update_manually(&self, data: &Path, candidate: &Candidate) -> Result<bool, String> {
         let retry = claim_manual_retry(data, &candidate.version)?;
         self.stage_with_retry(data, candidate, retry, super::probe_version)
     }

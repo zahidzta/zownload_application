@@ -50,7 +50,12 @@ impl From<AppError> for CliError {
 }
 
 fn format_app_error(error: &AppError) -> String {
-    match error.detail.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    match error
+        .detail
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         Some(detail) => detail.to_owned(),
         None => format!("error: {:?}", error.code),
     }
@@ -191,8 +196,10 @@ pub fn run(args: CliArgs, cancel: Arc<AtomicBool>) -> Result<(), CliError> {
                     &audio_output_bitrates,
                 )
                 .map_err(CliError::Message)?,
-                None => prompt::prompt_single_quality(format, &video_heights, &audio_output_bitrates)?
-                    .ok_or(CliError::Cancelled)?,
+                None => {
+                    prompt::prompt_single_quality(format, &video_heights, &audio_output_bitrates)?
+                        .ok_or(CliError::Cancelled)?
+                }
             };
 
             check_cancelled(&cancel)?;
@@ -313,7 +320,10 @@ fn run_engine_command(
                 }
                 None => {
                     println!("Engine status: not installed");
-                    println!("CLI engine directory: {}", data_dir.join("engine").display());
+                    println!(
+                        "CLI engine directory: {}",
+                        data_dir.join("engine").display()
+                    );
                     println!("Run 'zownload engine install' to download it.");
                 }
             }
@@ -326,11 +336,7 @@ fn run_engine_command(
                 .map_err(CliError::Message)?;
             println!(
                 "Engine ready: {}",
-                paths
-                    .ffmpeg
-                    .parent()
-                    .unwrap_or_else(|| data_dir)
-                    .display()
+                paths.ffmpeg.parent().unwrap_or_else(|| data_dir).display()
             );
             Ok(())
         }
@@ -422,7 +428,11 @@ fn run_playlist_download(
         .map_err(|e| CliError::Message(e.to_string()))?;
 
     let mut zip = if use_zip {
-        Some(ZipOutput::open(&disk.output_dir, &disk.work_dir, playlist_title)?)
+        Some(ZipOutput::open(
+            &disk.output_dir,
+            &disk.work_dir,
+            playlist_title,
+        )?)
     } else {
         None
     };
@@ -554,7 +564,10 @@ mod tests {
 
     #[test]
     fn sanitize_folder_name_replaces_invalid_chars_and_handles_empty() {
-        assert_eq!(sanitize_folder_name("My:Playlist/2026*?"), "My_Playlist_2026__");
+        assert_eq!(
+            sanitize_folder_name("My:Playlist/2026*?"),
+            "My_Playlist_2026__"
+        );
         assert_eq!(sanitize_folder_name("   ...  "), "playlist");
         assert_eq!(sanitize_folder_name("Music"), "Music");
     }

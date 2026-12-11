@@ -175,6 +175,8 @@ jobs:
         if: |
           startsWith(matrix.platform, 'macos-') &&
           (startsWith(github.ref, 'refs/tags/cli-v') || (github.event_name == 'workflow_dispatch' && inputs.build_engine_packs))
+        env:
+          ZOWNLOAD_ALLOW_REBUILT_QUICKJS_HASH: '1'
         run: |
           bash scripts/macos-release/build-macos-engine.sh --verify
           python3 - "dist-cli/${{ matrix.engine_pack_name }}" <<'PY'

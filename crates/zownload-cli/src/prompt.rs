@@ -210,12 +210,19 @@ fn format_options() -> Vec<String> {
     vec!["video (mp4)".to_owned(), "audio (mp3)".to_owned()]
 }
 
-fn single_quality_options(format: Format, heights: &[u32], bitrates: &[u32]) -> (String, Vec<String>, Vec<Quality>) {
+fn single_quality_options(
+    format: Format,
+    heights: &[u32],
+    bitrates: &[u32],
+) -> (String, Vec<String>, Vec<Quality>) {
     match format {
         Format::Mp4 => {
             let list = available_video_heights(heights);
             let labels = list.iter().map(|h| format!("{h}p")).collect();
-            let qualities = list.into_iter().map(|height| Quality::Video { height }).collect();
+            let qualities = list
+                .into_iter()
+                .map(|height| Quality::Video { height })
+                .collect();
             ("Video quality:".to_owned(), labels, qualities)
         }
         Format::Mp3 => {
@@ -303,10 +310,12 @@ pub fn prompt_playlist_zip_io<R: BufRead, W: Write>(
 
 pub fn prompt_playlist_quality() -> io::Result<Option<Quality>> {
     let options = playlist_quality_options();
-    Ok(select_option("Quality:", &options, 0)?.map(|idx| match idx {
-        0 => Quality::Max,
-        _ => Quality::Min,
-    }))
+    Ok(
+        select_option("Quality:", &options, 0)?.map(|idx| match idx {
+            0 => Quality::Max,
+            _ => Quality::Min,
+        }),
+    )
 }
 
 #[cfg(test)]
@@ -372,7 +381,9 @@ pub fn parse_quality_flag(
         Format::Mp3 => {
             let options = available_audio_bitrates(bitrates);
             if matches!(normalized.as_str(), "max" | "best") {
-                return Ok(Quality::Audio { bitrate: options[0] });
+                return Ok(Quality::Audio {
+                    bitrate: options[0],
+                });
             }
             if matches!(normalized.as_str(), "min" | "worst") {
                 return Ok(Quality::Audio {
@@ -411,12 +422,24 @@ mod tests {
     #[test]
     fn apply_select_key_handles_arrows_wrap_vim_home_end_enter_and_escape() {
         assert_eq!(apply_select_key(0, 3, &Key::ArrowUp), SelectAction::Move(2));
-        assert_eq!(apply_select_key(2, 3, &Key::ArrowDown), SelectAction::Move(0));
-        assert_eq!(apply_select_key(1, 3, &Key::Char('k')), SelectAction::Move(0));
-        assert_eq!(apply_select_key(1, 3, &Key::Char('j')), SelectAction::Move(2));
+        assert_eq!(
+            apply_select_key(2, 3, &Key::ArrowDown),
+            SelectAction::Move(0)
+        );
+        assert_eq!(
+            apply_select_key(1, 3, &Key::Char('k')),
+            SelectAction::Move(0)
+        );
+        assert_eq!(
+            apply_select_key(1, 3, &Key::Char('j')),
+            SelectAction::Move(2)
+        );
         assert_eq!(apply_select_key(2, 4, &Key::Home), SelectAction::Move(0));
         assert_eq!(apply_select_key(0, 4, &Key::End), SelectAction::Move(3));
-        assert_eq!(apply_select_key(1, 3, &Key::Enter), SelectAction::Confirm(1));
+        assert_eq!(
+            apply_select_key(1, 3, &Key::Enter),
+            SelectAction::Confirm(1)
+        );
         assert_eq!(apply_select_key(1, 3, &Key::Escape), SelectAction::Cancel);
         assert_eq!(apply_select_key(1, 3, &Key::Char('x')), SelectAction::Noop);
     }
@@ -494,9 +517,11 @@ mod tests {
             parse_quality_flag("min", Format::Mp3, true, &[], &[]).unwrap(),
             Quality::Min
         );
-        assert!(parse_quality_flag("480p", Format::Mp4, false, &[720, 1080], &[])
-            .unwrap_err()
-            .contains("not available"));
+        assert!(
+            parse_quality_flag("480p", Format::Mp4, false, &[720, 1080], &[])
+                .unwrap_err()
+                .contains("not available")
+        );
         assert!(parse_quality_flag("720p", Format::Mp4, true, &[], &[])
             .unwrap_err()
             .contains("invalid quality for playlist"));

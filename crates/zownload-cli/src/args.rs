@@ -113,8 +113,7 @@ mod tests {
 
     #[test]
     fn parses_url_and_positional_kind_case_insensitively() {
-        let args =
-            CliArgs::try_parse_from(["zownload", "https://example.com/v", "AUDIO"]).unwrap();
+        let args = CliArgs::try_parse_from(["zownload", "https://example.com/v", "AUDIO"]).unwrap();
         assert_eq!(args.url.as_deref(), Some("https://example.com/v"));
         assert_eq!(args.kind, Some(MediaKind::Audio));
 

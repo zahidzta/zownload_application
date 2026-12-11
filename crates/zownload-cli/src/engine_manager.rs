@@ -17,8 +17,7 @@ use url::Url;
 use zip::ZipArchive;
 use zownload_core::engine::{self, EnginePaths};
 
-pub const OFFICIAL_YT_DLP_API: &str =
-    "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
+pub const OFFICIAL_YT_DLP_API: &str = "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest";
 pub const OFFICIAL_ENGINE_PACK_API: &str =
     "https://api.github.com/repos/zahidzta/zownload_application/releases/latest";
 pub const OFFICIAL_ENGINE_RELEASES_LIST_API: &str =
@@ -191,7 +190,8 @@ impl EngineInstaller {
             return Ok(active_paths);
         }
 
-        let yt_release = self.fetch_candidate(&self.yt_dlp_api, YT_DLP_ASSET_NAME, "SHA2-256SUMS")?;
+        let yt_release =
+            self.fetch_candidate(&self.yt_dlp_api, YT_DLP_ASSET_NAME, "SHA2-256SUMS")?;
         let tools_release = match self
             .fetch_candidate(&self.tools_api, ENGINE_PACK_ASSET_NAME, "SHA256SUMS")
             .or_else(|first_err| match &self.tools_list_api {
@@ -287,8 +287,7 @@ impl EngineInstaller {
                 return Err(format!("could not activate engine: {error}"));
             }
 
-            Ok(active_paths
-                .with_cache_dir(data_dir.join("yt-dlp-cache")))
+            Ok(active_paths.with_cache_dir(data_dir.join("yt-dlp-cache")))
         })();
 
         let _ = fs::remove_dir_all(&stage_root);
@@ -323,7 +322,9 @@ impl EngineInstaller {
         let current_version = manifest
             .as_ref()
             .map(|m| m.yt_dlp_version.clone())
-            .or_else(|| crate::engine_resolve::probe_binary_version(&active_paths.yt_dlp, "--version"))
+            .or_else(|| {
+                crate::engine_resolve::probe_binary_version(&active_paths.yt_dlp, "--version")
+            })
             .unwrap_or_else(|| "0.0.0".to_owned());
 
         let candidate =
@@ -442,8 +443,8 @@ impl EngineInstaller {
         sums_name: &str,
     ) -> Result<ReleaseCandidate, String> {
         let body = self.fetch_bytes(endpoint, MAX_JSON_BYTES)?;
-        let release: GitHubRelease =
-            serde_json::from_slice(&body).map_err(|error| format!("invalid release JSON: {error}"))?;
+        let release: GitHubRelease = serde_json::from_slice(&body)
+            .map_err(|error| format!("invalid release JSON: {error}"))?;
         self.candidate_from_release(&release, asset_name, sums_name)
     }
 
@@ -558,7 +559,8 @@ impl EngineInstaller {
                 }
                 return Err(format!("asset exceeded {MAX_DOWNLOAD_BYTES} byte limit"));
             }
-            file.write_all(&buf[..n]).map_err(|error| error.to_string())?;
+            file.write_all(&buf[..n])
+                .map_err(|error| error.to_string())?;
             if let Some(pb) = bar.as_ref() {
                 pb.set_position(downloaded);
             }
@@ -629,16 +631,21 @@ pub fn safe_extract_zip(archive_path: &Path, target_dir: &Path) -> Result<(), St
     let mut total_bytes: u64 = 0;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|error| error.to_string())?;
-        if entry.unix_mode().is_some_and(|mode| (mode & 0o170000) == 0o120000) {
+        if entry
+            .unix_mode()
+            .is_some_and(|mode| (mode & 0o170000) == 0o120000)
+        {
             return Err("zip archive contains unsupported symlink".into());
         }
         let Some(relative) = entry.enclosed_name() else {
             return Err("zip archive contains unsafe path".into());
         };
-        if relative
-            .components()
-            .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
-        {
+        if relative.components().any(|c| {
+            matches!(
+                c,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        }) {
             return Err("zip archive contains path traversal".into());
         }
         let dest = target_dir.join(relative);
@@ -754,7 +761,10 @@ mod tests {
         format!("{:x}", Sha256::digest(bytes))
     }
 
-    fn serve_routes(routes: Vec<(&'static str, Vec<u8>)>, expected_requests: usize) -> (String, thread::JoinHandle<()>) {
+    fn serve_routes(
+        routes: Vec<(&'static str, Vec<u8>)>,
+        expected_requests: usize,
+    ) -> (String, thread::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let handle = thread::spawn(move || {
@@ -779,7 +789,8 @@ mod tests {
                     stream.write_all(head.as_bytes()).unwrap();
                     stream.write_all(body).unwrap();
                 } else {
-                    let head = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    let head =
+                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
                     stream.write_all(head.as_bytes()).unwrap();
                 }
             }
@@ -802,7 +813,9 @@ mod tests {
 
     #[test]
     fn official_github_url_allowlist_is_strict() {
-        assert!(is_official_github_url(&Url::parse(OFFICIAL_YT_DLP_API).unwrap()));
+        assert!(is_official_github_url(
+            &Url::parse(OFFICIAL_YT_DLP_API).unwrap()
+        ));
         assert!(is_official_github_url(
             &Url::parse("https://objects.githubusercontent.com/file.zip").unwrap()
         ));
