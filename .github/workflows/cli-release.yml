@@ -119,10 +119,9 @@ jobs:
         shell: pwsh
         run: |
           $stage = Join-Path $env:RUNNER_TEMP 'cli-stage'
-          $binDir = Join-Path $env:RUNNER_TEMP "bins/${{ matrix.platform }}"
-          New-Item -ItemType Directory -Force -Path $stage, $binDir, 'dist-cli' | Out-Null
+          New-Item -ItemType Directory -Force -Path $stage, 'dist-cli/raw' | Out-Null
           $bin = "crates/target/${{ matrix.target }}/release/${{ matrix.bin_name }}"
-          Copy-Item -LiteralPath $bin -Destination (Join-Path $binDir '${{ matrix.bin_name }}')
+          Copy-Item -LiteralPath $bin -Destination "dist-cli/raw/${{ matrix.bin_name }}"
           Copy-Item -LiteralPath $bin -Destination (Join-Path $stage '${{ matrix.bin_name }}')
           Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $stage 'LICENSE')
           Compress-Archive -Path "$stage/*" -DestinationPath "dist-cli/${{ matrix.archive_name }}" -Force
@@ -131,11 +130,10 @@ jobs:
         if: matrix.platform != 'windows-x64'
         run: |
           stage="$RUNNER_TEMP/cli-stage"
-          bin_dir="$RUNNER_TEMP/bins/${{ matrix.platform }}"
-          mkdir -p "$stage" "$bin_dir" dist-cli
+          mkdir -p "$stage" dist-cli/raw
           bin="crates/target/${{ matrix.target }}/release/${{ matrix.bin_name }}"
-          cp "$bin" "$bin_dir/${{ matrix.bin_name }}"
-          chmod 0755 "$bin_dir/${{ matrix.bin_name }}"
+          cp "$bin" "dist-cli/raw/${{ matrix.bin_name }}"
+          chmod 0755 "dist-cli/raw/${{ matrix.bin_name }}"
           cp "$bin" "$stage/${{ matrix.bin_name }}"
           chmod 0755 "$stage/${{ matrix.bin_name }}"
           cp LICENSE "$stage/LICENSE"
@@ -193,9 +191,7 @@ jobs:
         with:
           name: cli-build-${{ matrix.platform }}
           if-no-files-found: error
-          path: |
-            dist-cli/*
-            ${{ runner.temp }}/bins/${{ matrix.platform }}/*
+          path: dist-cli
 
   assemble-release:
     needs: build-cli-and-engines
@@ -221,10 +217,10 @@ jobs:
       - name: Collect release assets and generate SHA256SUMS
         run: |
           mkdir -p release-assets bins/windows-x64 bins/linux-x64 bins/macos-x64 bins/macos-arm64
-          cp downloaded/cli-build-windows-x64/zownload.exe bins/windows-x64/zownload.exe
-          cp downloaded/cli-build-linux-x64/zownload bins/linux-x64/zownload
-          cp downloaded/cli-build-macos-x64/zownload bins/macos-x64/zownload
-          cp downloaded/cli-build-macos-arm64/zownload bins/macos-arm64/zownload
+          cp downloaded/cli-build-windows-x64/raw/zownload.exe bins/windows-x64/zownload.exe
+          cp downloaded/cli-build-linux-x64/raw/zownload bins/linux-x64/zownload
+          cp downloaded/cli-build-macos-x64/raw/zownload bins/macos-x64/zownload
+          cp downloaded/cli-build-macos-arm64/raw/zownload bins/macos-arm64/zownload
           chmod 0755 bins/linux-x64/zownload bins/macos-x64/zownload bins/macos-arm64/zownload
 
           find downloaded -type f \( -name 'zownload-cli-*' -o -name 'zownload-engine-*' \) -exec cp {} release-assets/ \;
