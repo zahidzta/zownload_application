@@ -100,7 +100,7 @@ impl QueueCoordinator {
         })
     }
 
-    pub(crate) fn attach_analysis_cache(&self, cache: Arc<crate::AnalysisCache>) {
+    pub fn attach_analysis_cache(&self, cache: Arc<crate::AnalysisCache>) {
         let _ = self.analysis_cache.set(cache);
     }
 
@@ -1568,6 +1568,7 @@ mod tests {
                 quickjs: root.join("missing-qjs"),
                 #[cfg(target_os = "macos")]
                 ffprobe: root.join("missing-ffprobe"),
+                cache_dir: None,
             }),
             supervisor,
             root.join("app_data"),

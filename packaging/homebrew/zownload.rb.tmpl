@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 zahidzta
+
+class Zownload < Formula
+  desc "Minimal CLI for downloading video and audio"
+  homepage "https://github.com/{{REPO}}"
+  version "{{VERSION}}"
+  license "GPL-3.0-or-later"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/{{REPO}}/releases/download/{{TAG}}/zownload-cli-macos-arm64.tar.gz"
+      sha256 "{{SHA256_MACOS_ARM64}}"
+    end
+
+    on_intel do
+      url "https://github.com/{{REPO}}/releases/download/{{TAG}}/zownload-cli-macos-x64.tar.gz"
+      sha256 "{{SHA256_MACOS_X64}}"
+    end
+  end
+
+  on_linux do
+    on_intel do
+      url "https://github.com/{{REPO}}/releases/download/{{TAG}}/zownload-cli-linux-x64.tar.gz"
+      sha256 "{{SHA256_LINUX_X64}}"
+    end
+  end
+
+  def install
+    bin.install "zownload"
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/zownload --version")
+  end
+end

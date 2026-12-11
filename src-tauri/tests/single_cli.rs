@@ -34,7 +34,12 @@ fn real_pinned_single_mp3_and_mp4() {
         .join(format!("proof-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&root).unwrap();
     let resources = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/windows-engine");
-    let paths = match engine::bootstrap(&resources, &root.join("app-data"), "0.0.0") {
+    let paths = match engine::bootstrap_with_hashes(
+        &resources,
+        &root.join("app-data"),
+        "0.0.0",
+        &zownload_lib::DESKTOP_BASELINE_HASHES,
+    ) {
         engine::EngineStatus::Ready(paths) => paths,
         engine::EngineStatus::Unavailable(reason) => panic!("pinned engine: {reason}"),
     };
@@ -124,7 +129,12 @@ fn real_pinned_high_mp3_reencodes_down_via_local_stub() {
         .join(format!("local-stub-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&root).unwrap();
     let resources = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/windows-engine");
-    let mut paths = match engine::bootstrap(&resources, &root.join("app-data"), "0.0.0") {
+    let mut paths = match engine::bootstrap_with_hashes(
+        &resources,
+        &root.join("app-data"),
+        "0.0.0",
+        &zownload_lib::DESKTOP_BASELINE_HASHES,
+    ) {
         engine::EngineStatus::Ready(paths) => paths,
         engine::EngineStatus::Unavailable(reason) => panic!("pinned engine: {reason}"),
     };

@@ -1232,6 +1232,34 @@ pub(crate) fn run_single_classified(
     )
 }
 
+pub fn run_single_with_cache(
+    paths: &EnginePaths,
+    supervisor: &Supervisor,
+    disk: &mut DownloadPaths,
+    app_data: &Path,
+    queue_id: &str,
+    request: &DownloadRequest,
+    cached_info: Option<&[u8]>,
+    cancel: &AtomicBool,
+    observe: Arc<dyn Fn(Observation) + Send + Sync>,
+    persist: &mut dyn FnMut(&DownloadPaths) -> Result<(), AppError>,
+) -> Result<Completed, AppError> {
+    run_single_with_cache_classified(
+        paths,
+        supervisor,
+        disk,
+        app_data,
+        queue_id,
+        request,
+        cached_info,
+        cancel,
+        observe,
+        persist,
+        &mut false,
+        &mut false,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_single_with_cache_classified(
     paths: &EnginePaths,
@@ -1800,6 +1828,7 @@ mod tests {
             quickjs: "C:/Data/qjs.exe".into(),
             #[cfg(target_os = "macos")]
             ffprobe: "C:/Data/ffprobe".into(),
+            cache_dir: None,
         };
         let request = DownloadRequest {
             url: "https://example.com/watch?v=1".into(),
@@ -1971,6 +2000,7 @@ mod tests {
             quickjs: "C:/Data/qjs.exe".into(),
             #[cfg(target_os = "macos")]
             ffprobe: "C:/Data/ffprobe".into(),
+            cache_dir: None,
         };
         let args = download_args(&paths, &download, Path::new("C:/Data/partial"), None, None);
         assert!(args.windows(2).any(|pair| pair == ["-f", "ba/b"]));
@@ -1995,6 +2025,7 @@ mod tests {
             quickjs: "C:/Data/engine/qjs.exe".into(),
             #[cfg(target_os = "macos")]
             ffprobe: "C:/Data/engine/ffprobe".into(),
+            cache_dir: None,
         };
         let source = Source {
             id: "one".into(),
@@ -2292,6 +2323,7 @@ fn main() {
             yt_dlp: stub.clone(),
             ffmpeg: stub,
             quickjs: root.join("qjs.exe"),
+            cache_dir: None,
         };
         let supervisor = Supervisor::install().unwrap();
         let cached_json = br#"{"id":"v1","title":"Cached Video","artist":"Artist","ext":"mp4","formats":[{"height":720,"vcodec":"h264"}]}"#;
@@ -2600,6 +2632,7 @@ fn main() {
             quickjs: PathBuf::from("qjs"),
             #[cfg(target_os = "macos")]
             ffprobe: PathBuf::from("ffprobe"),
+            cache_dir: None,
         };
         let req = DownloadRequest {
             url: "https://example.com/watch?v=1".into(),

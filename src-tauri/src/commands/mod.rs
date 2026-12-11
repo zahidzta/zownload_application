@@ -827,11 +827,15 @@ pub fn app_update_install() -> CommandResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        contract::{ErrorCode, Language},
-        persistence::test_path,
-    };
+    use crate::contract::{ErrorCode, Language};
     use std::cell::RefCell;
+
+    fn test_path() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "zownload-commands-{}.sqlite3",
+            uuid::Uuid::new_v4()
+        ))
+    }
 
     struct RecordingSink<'a> {
         database: &'a Mutex<Database>,
@@ -905,6 +909,7 @@ mod tests {
             yt_dlp: "C:/AppData/engine/yt-dlp/yt-dlp.exe".into(),
             ffmpeg: "C:/AppData/engine/ffmpeg.exe".into(),
             quickjs: "C:/AppData/engine/qjs.exe".into(),
+            cache_dir: None,
         };
         let ready = ready_engine(&EngineStatus::Ready(paths)).unwrap();
         assert!(ready.yt_dlp.ends_with("engine/yt-dlp/yt-dlp.exe"));

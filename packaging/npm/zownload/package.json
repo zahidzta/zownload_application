@@ -1,0 +1,31 @@
+{
+  "name": "zownload-cli",
+  "version": "1.1.0",
+  "description": "Minimal CLI for downloading video and audio",
+  "license": "GPL-3.0-or-later",
+  "bin": {
+    "zownload": "bin/zownload.js"
+  },
+  "files": [
+    "bin/zownload.js",
+    "LICENSE",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zahidzta/zownload_application.git"
+  },
+  "homepage": "https://github.com/zahidzta/zownload_application",
+  "bugs": {
+    "url": "https://github.com/zahidzta/zownload_application/issues"
+  },
+  "optionalDependencies": {
+    "@zownload/cli-win32-x64": "1.1.0",
+    "@zownload/cli-darwin-arm64": "1.1.0",
+    "@zownload/cli-darwin-x64": "1.1.0",
+    "@zownload/cli-linux-x64": "1.1.0"
+  }
+}

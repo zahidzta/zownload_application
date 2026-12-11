@@ -1,0 +1,13 @@
+PackageIdentifier: zahidzta.ZownloadCLI
+PackageVersion: {{VERSION}}
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: zownload.exe
+    PortableCommandAlias: zownload
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/{{REPO}}/releases/download/{{TAG}}/zownload-cli-windows-x64.zip
+    InstallerSha256: {{SHA256_WINDOWS_X64_UPPER}}
+ManifestType: installer
+ManifestVersion: 1.6.0

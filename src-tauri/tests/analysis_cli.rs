@@ -27,6 +27,7 @@ fn metadata_analysis_launches_with_checked_runtime_and_no_download() {
         quickjs: root.join("qjs.exe"),
         #[cfg(target_os = "macos")]
         ffprobe: root.join("ffprobe"),
+        cache_dir: None,
     };
     let url = "https://www.youtube.com/watch?v=uW13KuRrg1g";
     let result = analysis::analyze(

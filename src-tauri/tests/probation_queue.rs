@@ -34,6 +34,7 @@ fn fixture() -> (PathBuf, PathBuf, EnginePaths, Arc<Mutex<Database>>) {
         yt_dlp: yt_dlp_dir.join("yt-dlp.exe"),
         ffmpeg: engine_dir.join("ffmpeg.exe"),
         quickjs: engine_dir.join("qjs.exe"),
+        cache_dir: None,
     };
     if pinned_baseline_available(&resources) {
         fs::copy(resources.join("ffmpeg.exe"), &paths.ffmpeg).unwrap();

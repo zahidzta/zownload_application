@@ -47,6 +47,7 @@ fn four_profiles_run_entries_in_order_and_preserve_colliding_outputs() {
         quickjs: root.join("qjs.exe"),
         #[cfg(target_os = "macos")]
         ffprobe: root.join("ffprobe"),
+        cache_dir: None,
     };
     let trace = root.join("trace.txt");
     std::env::set_var("ZOWNLOAD_PLAYLIST_STUB_AUDIO", &audio);

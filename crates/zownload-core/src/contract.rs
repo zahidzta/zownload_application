@@ -421,7 +421,7 @@ mod tests {
     #[test]
     fn shared_fixture_deserializes_with_the_rust_contract_shape() {
         let fixture: serde_json::Value =
-            serde_json::from_str(include_str!("../../tests/contract-fixtures.json"))
+            serde_json::from_str(include_str!("../../../tests/contract-fixtures.json"))
                 .expect("shared fixture should be valid JSON");
         let request: DownloadRequest = serde_json::from_value(fixture["downloadRequest"].clone())
             .expect("download request fixture should match the Rust contract");
@@ -456,7 +456,7 @@ mod tests {
     #[test]
     fn single_estimates_are_optional_and_format_matches_quality() {
         let mut single: serde_json::Value =
-            serde_json::from_str(include_str!("../../tests/contract-fixtures.json"))
+            serde_json::from_str(include_str!("../../../tests/contract-fixtures.json"))
                 .expect("shared fixture should be valid JSON");
         let single = &mut single["singleAnalyzeResult"];
 

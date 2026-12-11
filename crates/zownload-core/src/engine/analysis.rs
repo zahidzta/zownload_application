@@ -126,7 +126,7 @@ fn arguments_with_options(
     args
 }
 
-pub(crate) struct AnalyzedPayload {
+pub struct AnalyzedPayload {
     pub result: AnalyzeResult,
     pub single_json: Option<Vec<u8>>,
     pub playlist: Option<(String, PlaylistSnapshot)>,
@@ -151,7 +151,7 @@ pub(crate) fn analyze_classified(
     (result.map(|payload| payload.result), broken)
 }
 
-pub(crate) fn analyze_with_cache_data(
+pub fn analyze_with_cache_data(
     paths: &EnginePaths,
     supervisor: &Supervisor,
     input: &str,
@@ -1315,9 +1315,9 @@ mod tests {
     use serde_json::{json, Value};
     use std::path::PathBuf;
 
-    const SINGLE: &[u8] = include_bytes!("../../tests/fixtures/2b/single.json");
-    const PLAYLIST: &[u8] = include_bytes!("../../tests/fixtures/2b/playlist.json");
-    const MIXED: &[u8] = include_bytes!("../../tests/fixtures/2b/mixed.json");
+    const SINGLE: &[u8] = include_bytes!("../../../../src-tauri/tests/fixtures/2b/single.json");
+    const PLAYLIST: &[u8] = include_bytes!("../../../../src-tauri/tests/fixtures/2b/playlist.json");
+    const MIXED: &[u8] = include_bytes!("../../../../src-tauri/tests/fixtures/2b/mixed.json");
     const SINGLE_URL: &str = "https://www.youtube.com/watch?v=uW13KuRrg1g";
     const PLAYLIST_URL: &str = "https://www.youtube.com/playlist?list=PL6B3937A5D230E335";
     const MIXED_URL: &str = "https://www.youtube.com/watch?v=u9lj-c29dxI&list=PL6B3937A5D230E335";
@@ -1429,6 +1429,7 @@ mod tests {
             quickjs: PathBuf::from(r"C:\App Data\engine\qjs.exe"),
             #[cfg(target_os = "macos")]
             ffprobe: PathBuf::from(r"C:\App Data\engine\ffprobe"),
+            cache_dir: None,
         };
         for (url, mode) in [
             (SINGLE_URL, Mode::Single),
@@ -1690,6 +1691,7 @@ mod tests {
             quickjs: PathBuf::from(r"C:\App Data\engine\qjs.exe"),
             #[cfg(target_os = "macos")]
             ffprobe: PathBuf::from(r"C:\App Data\engine\ffprobe"),
+            cache_dir: None,
         };
         let url = "https://www.tiktok.com/@hidrocom.mx/video/7284310556939521286";
         let parsed = parsed_url(url).unwrap();
@@ -1735,6 +1737,7 @@ mod tests {
             quickjs: PathBuf::from(r"C:\App Data\engine\qjs.exe"),
             #[cfg(target_os = "macos")]
             ffprobe: PathBuf::from(r"C:\App Data\engine\ffprobe"),
+            cache_dir: None,
         };
         let yt_args = arguments(
             &paths,

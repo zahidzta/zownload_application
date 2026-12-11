@@ -22,27 +22,29 @@ pub(crate) mod site_fallbacks;
 pub mod updater;
 pub mod zip_output;
 
-const YT_DLP_VERSION: &str = "2026.08.19";
+pub const YT_DLP_VERSION: &str = "2026.08.19";
 #[cfg(target_os = "windows")]
-const YT_DLP_HASH: &str = "30b4c14aafab6082becff7881e41b76df46dc43ea7633479410a91e29da492bf";
+pub const YT_DLP_HASH: &str = "30b4c14aafab6082becff7881e41b76df46dc43ea7633479410a91e29da492bf";
 #[cfg(target_os = "windows")]
-const FFMPEG_HASH: &str = env!("ZOWNLOAD_BASELINE_FFMPEG_SHA256");
+const FFMPEG_HASH: &str = "085792ff4ca417fc5b97a182b7cbe5164f4d40d03db8cd28a2ff8dd468474cdc";
 #[cfg(target_os = "windows")]
-const QUICKJS_HASH: &str = env!("ZOWNLOAD_BASELINE_QUICKJS_SHA256");
+const QUICKJS_HASH: &str = "54c14e5daf8165ced474a1e19b7be6e38d56e3d94412867ea6651a1c7cbc074b";
 #[cfg(target_os = "linux")]
-const YT_DLP_HASH: &str = "32e72032766bef9199d99d15beb69fd52e46df8f8b06f0d8745db59e04d339e9";
+pub const YT_DLP_HASH: &str = "32e72032766bef9199d99d15beb69fd52e46df8f8b06f0d8745db59e04d339e9";
 #[cfg(target_os = "linux")]
-const FFMPEG_HASH: &str = env!("ZOWNLOAD_BASELINE_FFMPEG_SHA256");
+const FFMPEG_HASH: &str = "9cf7a8b7c78c09d74491cc8d601f88acae33ac50c3f6bbbf86b2b9b5b2fdac38";
 #[cfg(target_os = "linux")]
-const QUICKJS_HASH: &str = env!("ZOWNLOAD_BASELINE_QUICKJS_SHA256");
+const QUICKJS_HASH: &str = "50263177cb921024aabc0807a31d71be7fa3c22f0c5824c3c6a2d1cf920f300c";
 #[cfg(target_os = "macos")]
-const YT_DLP_HASH: &str = "0f192b7ec147ab6288885d6351d9ab67367640029b4377576ef46dd79cf7b202";
+pub const YT_DLP_HASH: &str = "0f192b7ec147ab6288885d6351d9ab67367640029b4377576ef46dd79cf7b202";
 #[cfg(target_os = "macos")]
-const FFMPEG_HASH: &str = env!("ZOWNLOAD_BASELINE_FFMPEG_SHA256");
+const FFMPEG_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 #[cfg(target_os = "macos")]
-const FFPROBE_HASH: &str = env!("ZOWNLOAD_BASELINE_FFPROBE_SHA256");
-#[cfg(target_os = "macos")]
-const QUICKJS_HASH: &str = env!("ZOWNLOAD_BASELINE_QUICKJS_SHA256");
+const FFPROBE_HASH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+const QUICKJS_HASH: &str = "554102a8a9c0d0c5e24cd138ad7a790f330fd926310c01009265589a446ef90a";
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+const QUICKJS_HASH: &str = "fba79a316a53ed58a17709a39c173218f8bc825831094b6033ce0510a713bb43";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 const MAX_ARCHIVE_ENTRIES: usize = 4096;
@@ -86,15 +88,17 @@ pub(crate) const CANDIDATE_DOWNLOAD_FILENAME: &str = "candidate-download.zip";
 #[cfg(target_os = "macos")]
 pub(crate) const CANDIDATE_DOWNLOAD_FILENAME: &str = "candidate-download";
 
-struct Hashes<'a> {
-    yt_dlp: &'a str,
-    ffmpeg: &'a str,
-    quickjs: &'a str,
+pub struct BaselineHashes<'a> {
+    pub yt_dlp: &'a str,
+    pub ffmpeg: &'a str,
+    pub quickjs: &'a str,
     #[cfg(target_os = "macos")]
-    ffprobe: &'a str,
+    pub ffprobe: &'a str,
 }
 
-const BASELINE_HASHES: Hashes<'static> = Hashes {
+type Hashes<'a> = BaselineHashes<'a>;
+
+const BASELINE_HASHES: BaselineHashes<'static> = BaselineHashes {
     yt_dlp: YT_DLP_HASH,
     ffmpeg: FFMPEG_HASH,
     quickjs: QUICKJS_HASH,
@@ -161,10 +165,11 @@ pub struct EnginePaths {
     pub quickjs: PathBuf,
     #[cfg(target_os = "macos")]
     pub ffprobe: PathBuf,
+    pub cache_dir: Option<PathBuf>,
 }
 
 impl EnginePaths {
-    fn in_dir(dir: &Path) -> Self {
+    pub fn in_dir(dir: &Path) -> Self {
         Self {
             #[cfg(any(target_os = "windows", target_os = "linux"))]
             yt_dlp: dir.join(YT_DLP_DIRNAME).join(YT_DLP_FILENAME),
@@ -174,7 +179,13 @@ impl EnginePaths {
             quickjs: dir.join(QUICKJS_FILENAME),
             #[cfg(target_os = "macos")]
             ffprobe: dir.join(FFPROBE_FILENAME),
+            cache_dir: None,
         }
+    }
+
+    pub fn with_cache_dir(mut self, dir: PathBuf) -> Self {
+        self.cache_dir = Some(dir);
+        self
     }
 
     /// App data root directory, derived from `ffmpeg` (two levels down at `<app_data>/engine/ffmpeg`).
@@ -191,12 +202,14 @@ impl EnginePaths {
     }
 
     /// App-private yt-dlp cache directory, derived from `ffmpeg` (always
-    /// directly under `<app_data>/engine/`) so it stays stable across layouts.
+    /// directly under `<app_data>/engine/`) unless explicitly overridden.
     pub fn yt_dlp_cache_dir(&self) -> PathBuf {
-        self.ffmpeg
-            .parent()
-            .map(|dir| dir.join("yt-dlp-cache"))
-            .unwrap_or_else(|| PathBuf::from("yt-dlp-cache"))
+        self.cache_dir.clone().unwrap_or_else(|| {
+            self.ffmpeg
+                .parent()
+                .map(|dir| dir.join("yt-dlp-cache"))
+                .unwrap_or_else(|| PathBuf::from("yt-dlp-cache"))
+        })
     }
 
     #[cfg(target_os = "macos")]
@@ -665,7 +678,36 @@ fn probe_version(path: &Path, expected: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn health_check(paths: &EnginePaths, version: &str) -> Result<(), String> {
+pub fn engine_paths_in_dir(dir: &Path) -> EnginePaths {
+    EnginePaths::in_dir(dir)
+}
+
+pub fn health_check(paths: &EnginePaths) -> Result<(), String> {
+    let supervisor = process::Supervisor::install().map_err(|error| error.to_string())?;
+    let output = supervisor
+        .run(
+            &paths.yt_dlp,
+            &["--version".into()],
+            PROBE_TIMEOUT,
+            4096,
+            &AtomicBool::new(false),
+        )
+        .map_err(|error| format!("yt-dlp version probe failed: {error}"))?;
+    if !output.status.success() || String::from_utf8_lossy(&output.stdout).trim().is_empty() {
+        return Err("yt-dlp version probe returned empty output".into());
+    }
+    probe(&paths.ffmpeg, &["-version"], "ffmpeg version")?;
+    probe(
+        &paths.quickjs,
+        &["-e", "print('quickjs-ready')"],
+        "quickjs-ready",
+    )?;
+    #[cfg(target_os = "macos")]
+    probe(&paths.ffprobe, &["-version"], "ffprobe version")?;
+    Ok(())
+}
+
+pub(crate) fn pinned_health_check(paths: &EnginePaths, version: &str) -> Result<(), String> {
     probe_version(&paths.yt_dlp, version)?;
     probe(&paths.ffmpeg, &["-version"], "ffmpeg version 8.1.3")?;
     probe(
@@ -704,7 +746,7 @@ fn version_parts(value: &str) -> Option<Vec<u32>> {
     (parts.len() == 3).then_some(parts)
 }
 
-pub(crate) fn newer(left: &str, right: &str) -> bool {
+pub fn newer(left: &str, right: &str) -> bool {
     match (version_parts(left), version_parts(right)) {
         (Some(left), Some(right)) => left > right,
         _ => false,
@@ -1055,12 +1097,21 @@ fn prepare_with(
 }
 
 pub fn bootstrap(resources: &Path, data: &Path, app_version: &str) -> EngineStatus {
+    bootstrap_with_hashes(resources, data, app_version, &BASELINE_HASHES)
+}
+
+pub fn bootstrap_with_hashes(
+    resources: &Path,
+    data: &Path,
+    app_version: &str,
+    hashes: &BaselineHashes<'_>,
+) -> EngineStatus {
     match prepare_with(
         resources,
         data,
         app_version,
-        &BASELINE_HASHES,
-        health_check,
+        hashes,
+        pinned_health_check,
         updater::rename_after_probe,
     ) {
         Ok(paths) => EngineStatus::Ready(paths),
@@ -1564,7 +1615,7 @@ mod tests {
         if std::env::var_os("ZOWNLOAD_TEST_REAL_ENGINE").is_none() {
             return;
         }
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri");
         #[cfg(target_os = "windows")]
         let resources = root.join("resources/windows-engine");
         #[cfg(target_os = "linux")]

@@ -30,7 +30,7 @@ static ENGINE_SLOT: OnceLock<RwLock<()>> = OnceLock::new();
 static MANIFEST_SLOT: OnceLock<Mutex<()>> = OnceLock::new();
 static PROBATION_SLOT: OnceLock<Mutex<()>> = OnceLock::new();
 
-pub(crate) fn slot() -> &'static RwLock<()> {
+pub fn slot() -> &'static RwLock<()> {
     ENGINE_SLOT.get_or_init(|| RwLock::new(()))
 }
 
@@ -42,7 +42,7 @@ fn probation_slot() -> &'static Mutex<()> {
     PROBATION_SLOT.get_or_init(|| Mutex::new(()))
 }
 
-pub(crate) fn begin_invocation(
+pub fn begin_invocation(
     data: &Path,
 ) -> Result<
     (
@@ -82,13 +82,13 @@ struct Asset {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Candidate {
+pub struct Candidate {
     pub version: String,
     executable_url: String,
     checksums_url: String,
 }
 
-pub(crate) struct ReleaseClient {
+pub struct ReleaseClient {
     client: Client,
     endpoint: String,
     official: bool,
@@ -108,7 +108,7 @@ fn official_redirect(url: &Url) -> bool {
 }
 
 impl ReleaseClient {
-    pub(crate) fn official() -> Result<Self, String> {
+    pub fn official() -> Result<Self, String> {
         Self::new(OFFICIAL_API, true)
     }
 
@@ -186,7 +186,7 @@ impl ReleaseClient {
         Ok(bytes)
     }
 
-    pub(crate) fn latest(&self) -> Result<Candidate, String> {
+    pub fn latest(&self) -> Result<Candidate, String> {
         let body = self.small(&self.endpoint, MAX_RELEASE_JSON)?;
         let release: Release = serde_json::from_slice(&body).map_err(|error| error.to_string())?;
         if release.draft || release.prerelease || super::version_parts(&release.tag_name).is_none()
@@ -213,7 +213,7 @@ impl ReleaseClient {
         })
     }
 
-    pub(crate) fn update_info(
+    pub fn update_info(
         &self,
         data: &Path,
         latest: &str,
@@ -253,7 +253,7 @@ impl ReleaseClient {
 
     /// Startup checks update the clock before contacting GitHub, so a network
     /// failure does not cause a request every time the app is opened.
-    pub(crate) fn startup_check(
+    pub fn startup_check(
         &self,
         data: &Path,
         now: time::OffsetDateTime,
@@ -273,7 +273,7 @@ impl ReleaseClient {
 
     /// A failed release is excluded from automatic checks. The Settings action
     /// can claim exactly one retry, persisted before any download starts.
-    pub(crate) fn update_manually(
+    pub fn update_manually(
         &self,
         data: &Path,
         candidate: &Candidate,
@@ -632,7 +632,7 @@ pub(crate) fn activate_pending(data: &Path) -> Result<Option<String>, String> {
     Ok(Some(version))
 }
 
-pub(crate) fn mark_good(data: &Path, version: &str) -> Result<(), String> {
+pub fn mark_good(data: &Path, version: &str) -> Result<(), String> {
     let _manifest_guard = manifest_slot()
         .lock()
         .map_err(|_| "manifest slot poisoned")?;
@@ -650,6 +650,7 @@ pub(crate) fn probation_version(data: &Path) -> Option<String> {
     })
 }
 
+#[cfg(test)]
 pub(crate) fn restore_baseline(
     data: &Path,
     resources: &Path,
@@ -662,7 +663,7 @@ pub(crate) fn restore_baseline(
     restore_baseline_locked(data, resources, expected_version, &guard)
 }
 
-pub(crate) fn restore_baseline_locked(
+pub fn restore_baseline_locked(
     data: &Path,
     resources: &Path,
     expected_version: &str,
@@ -700,6 +701,7 @@ pub(crate) fn restore_baseline_locked(
         ffmpeg: active.ffmpeg,
         quickjs: active.quickjs,
         ffprobe: bundled.ffprobe,
+        cache_dir: None,
     };
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     let tools = active;
@@ -709,7 +711,7 @@ pub(crate) fn restore_baseline_locked(
         &tools,
         &mut manifest,
         BASELINE_HASHES.yt_dlp,
-        super::health_check,
+        super::pinned_health_check,
     )?;
     Ok(broken)
 }
@@ -1056,14 +1058,14 @@ mod tests {
     #[test]
     fn verified_candidate_activates_from_app_data_and_fallback_restores_baseline() {
         #[cfg(target_os = "windows")]
-        let resources =
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/windows-engine");
+        let resources = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../src-tauri/resources/windows-engine");
         #[cfg(target_os = "linux")]
-        let resources =
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/linux-engine");
+        let resources = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../src-tauri/resources/linux-engine");
         #[cfg(target_os = "macos")]
-        let resources =
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/macos-engine");
+        let resources = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../src-tauri/resources/macos-engine");
         #[cfg(any(target_os = "windows", target_os = "linux"))]
         let present = resources
             .join(super::super::YT_DLP_ARCHIVE_FILENAME)

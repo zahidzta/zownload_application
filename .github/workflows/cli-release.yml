@@ -1,0 +1,296 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 zahidzta
+
+name: CLI release packages
+
+on:
+  pull_request:
+    paths:
+      - 'crates/**'
+      - 'packaging/**'
+      - 'scripts/cli-release/**'
+      - '.github/workflows/cli-release.yml'
+  push:
+    tags:
+      - 'cli-v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag (for example cli-v1.1.0)
+        required: true
+        type: string
+      build_engine_packs:
+        description: Build zownload-engine-*.zip packs from pinned sources
+        required: true
+        type: boolean
+        default: true
+      create_draft_release:
+        description: Create or update a draft GitHub Release with assets
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-release-${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test-cli-and-packaging:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.22.0'
+          package-manager-cache: false
+
+      - name: Install pinned Rust
+        run: rustup toolchain install 1.99.1 --profile minimal
+
+      - name: Run zownload-core and zownload-cli tests
+        run: cargo test --manifest-path crates/Cargo.toml
+
+      - name: Build CLI binary for packaging tests
+        run: cargo build --manifest-path crates/Cargo.toml -p zownload-cli
+
+      - name: Run packaging manifest and launcher tests
+        run: node scripts/cli-release/test-packaging.mjs
+
+  build-cli-and-engines:
+    needs: test-cli-and-packaging
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            bin_name: zownload.exe
+            archive_name: zownload-cli-windows-x64.zip
+            engine_pack_name: zownload-engine-windows-x64.zip
+          - platform: linux-x64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            bin_name: zownload
+            archive_name: zownload-cli-linux-x64.tar.gz
+            engine_pack_name: zownload-engine-linux-x64.zip
+          - platform: macos-x64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            bin_name: zownload
+            archive_name: zownload-cli-macos-x64.tar.gz
+            engine_pack_name: zownload-engine-macos-x64.zip
+            macos_min: '10.15'
+          - platform: macos-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+            bin_name: zownload
+            archive_name: zownload-cli-macos-arm64.tar.gz
+            engine_pack_name: zownload-engine-macos-arm64.zip
+            macos_min: '11.0'
+    runs-on: ${{ matrix.runner }}
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.macos_min }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install pinned Rust and target
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          rustup target add '${{ matrix.target }}' --toolchain 1.99.1
+          rustup default 1.99.1
+
+      - name: Build release CLI binary
+        run: cargo build --manifest-path crates/Cargo.toml --release -p zownload-cli --target '${{ matrix.target }}'
+
+      - name: Package Windows CLI archive
+        if: matrix.platform == 'windows-x64'
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'cli-stage'
+          $binDir = Join-Path $env:RUNNER_TEMP "bins/${{ matrix.platform }}"
+          New-Item -ItemType Directory -Force -Path $stage, $binDir, 'dist-cli' | Out-Null
+          $bin = "crates/target/${{ matrix.target }}/release/${{ matrix.bin_name }}"
+          Copy-Item -LiteralPath $bin -Destination (Join-Path $binDir '${{ matrix.bin_name }}')
+          Copy-Item -LiteralPath $bin -Destination (Join-Path $stage '${{ matrix.bin_name }}')
+          Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $stage 'LICENSE')
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist-cli/${{ matrix.archive_name }}" -Force
+
+      - name: Package Unix CLI archive
+        if: matrix.platform != 'windows-x64'
+        run: |
+          stage="$RUNNER_TEMP/cli-stage"
+          bin_dir="$RUNNER_TEMP/bins/${{ matrix.platform }}"
+          mkdir -p "$stage" "$bin_dir" dist-cli
+          bin="crates/target/${{ matrix.target }}/release/${{ matrix.bin_name }}"
+          cp "$bin" "$bin_dir/${{ matrix.bin_name }}"
+          chmod 0755 "$bin_dir/${{ matrix.bin_name }}"
+          cp "$bin" "$stage/${{ matrix.bin_name }}"
+          chmod 0755 "$stage/${{ matrix.bin_name }}"
+          cp LICENSE "$stage/LICENSE"
+          tar -C "$stage" -czf "dist-cli/${{ matrix.archive_name }}" "${{ matrix.bin_name }}" LICENSE
+
+      - name: Build Windows engine pack
+        if: |
+          matrix.platform == 'windows-x64' &&
+          (startsWith(github.ref, 'refs/tags/cli-v') || (github.event_name == 'workflow_dispatch' && inputs.build_engine_packs))
+        shell: pwsh
+        run: |
+          ./scripts/prepare-windows-engine.ps1
+          $engStage = Join-Path $env:RUNNER_TEMP 'engine-stage'
+          New-Item -ItemType Directory -Force -Path $engStage | Out-Null
+          Copy-Item -LiteralPath 'src-tauri/resources/windows-engine/ffmpeg.exe' -Destination (Join-Path $engStage 'ffmpeg.exe')
+          Copy-Item -LiteralPath 'src-tauri/resources/windows-engine/qjs.exe' -Destination (Join-Path $engStage 'qjs.exe')
+          Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $engStage 'LICENSE')
+          Compress-Archive -Path "$engStage/*" -DestinationPath "dist-cli/${{ matrix.engine_pack_name }}" -Force
+
+      - name: Build Linux engine pack
+        if: |
+          matrix.platform == 'linux-x64' &&
+          (startsWith(github.ref, 'refs/tags/cli-v') || (github.event_name == 'workflow_dispatch' && inputs.build_engine_packs))
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential curl wget gcc-13 g++-13 make xz-utils
+          bash scripts/linux-release/build-linux-engine.sh --verify
+          python3 - "dist-cli/${{ matrix.engine_pack_name }}" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1], "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              zf.write("src-tauri/resources/linux-engine/ffmpeg", "ffmpeg")
+              zf.write("src-tauri/resources/linux-engine/qjs", "qjs")
+              zf.write("LICENSE", "LICENSE")
+          PY
+
+      - name: Build macOS engine pack
+        if: |
+          startsWith(matrix.platform, 'macos-') &&
+          (startsWith(github.ref, 'refs/tags/cli-v') || (github.event_name == 'workflow_dispatch' && inputs.build_engine_packs))
+        run: |
+          bash scripts/macos-release/build-macos-engine.sh --verify
+          python3 - "dist-cli/${{ matrix.engine_pack_name }}" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1], "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              zf.write("src-tauri/resources/macos-engine/ffmpeg", "ffmpeg")
+              zf.write("src-tauri/resources/macos-engine/ffprobe", "ffprobe")
+              zf.write("src-tauri/resources/macos-engine/qjs", "qjs")
+              zf.write("LICENSE", "LICENSE")
+          PY
+
+      - name: Upload platform binaries and archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-build-${{ matrix.platform }}
+          if-no-files-found: error
+          path: |
+            dist-cli/*
+            ${{ runner.temp }}/bins/${{ matrix.platform }}/*
+
+  assemble-release:
+    needs: build-cli-and-engines
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.22.0'
+          package-manager-cache: false
+
+      - name: Download platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: cli-build-*
+          path: downloaded
+
+      - name: Collect release assets and generate SHA256SUMS
+        run: |
+          mkdir -p release-assets bins/windows-x64 bins/linux-x64 bins/macos-x64 bins/macos-arm64
+          cp downloaded/cli-build-windows-x64/zownload.exe bins/windows-x64/zownload.exe
+          cp downloaded/cli-build-linux-x64/zownload bins/linux-x64/zownload
+          cp downloaded/cli-build-macos-x64/zownload bins/macos-x64/zownload
+          cp downloaded/cli-build-macos-arm64/zownload bins/macos-arm64/zownload
+          chmod 0755 bins/linux-x64/zownload bins/macos-x64/zownload bins/macos-arm64/zownload
+
+          find downloaded -type f \( -name 'zownload-cli-*' -o -name 'zownload-engine-*' \) -exec cp {} release-assets/ \;
+          (cd release-assets && LC_ALL=C sha256sum * | sort -k2 > SHA256SUMS)
+          cat release-assets/SHA256SUMS
+
+      - name: Determine release version and tag
+        id: meta
+        run: |
+          crate_version="$(python3 -c '
+          import re
+          text = open("crates/Cargo.toml", encoding="utf-8").read()
+          m = re.search(r"version\s*=\s*\"([^\"]+)\"", text)
+          assert m, "version not found in crates/Cargo.toml"
+          print(m.group(1))
+          ')"
+          if [[ "${{ github.ref }}" == refs/tags/cli-v* ]]; then
+            tag="${GITHUB_REF_NAME}"
+            version="${tag#cli-v}"
+            test "$version" = "$crate_version" || { echo "Tag $tag does not match crates/Cargo.toml version $crate_version"; exit 1; }
+          elif [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            tag="${{ inputs.release_tag }}"
+            version="${tag#cli-v}"
+            test "$tag" = "cli-v$version" || { echo "release_tag must start with cli-v"; exit 1; }
+            test "$version" = "$crate_version" || { echo "Tag $tag does not match crates/Cargo.toml version $crate_version"; exit 1; }
+          else
+            version="$crate_version"
+            tag="cli-v$crate_version"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Render Homebrew, WinGet, and npm package manifests
+        run: |
+          node scripts/cli-release/render-manifests.mjs \
+            --version "${{ steps.meta.outputs.version }}" \
+            --tag "${{ steps.meta.outputs.tag }}" \
+            --sums release-assets/SHA256SUMS \
+            --bins-dir bins \
+            --repo "${{ github.repository }}" \
+            --out manifests
+
+      - name: Upload release assets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-release-assets
+          if-no-files-found: error
+          path: release-assets/*
+
+      - name: Upload package manager manifests artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-package-manifests
+          if-no-files-found: error
+          path: manifests/**
+
+      - name: Create or update draft GitHub Release
+        if: |
+          (startsWith(github.ref, 'refs/tags/cli-v') ||
+           (github.event_name == 'workflow_dispatch' && github.actor == 'zahidzta' && inputs.create_draft_release))
+        run: |
+          tag="${{ steps.meta.outputs.tag }}"
+          version="${{ steps.meta.outputs.version }}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" release-assets/* --clobber
+          else
+            gh release create "$tag" release-assets/* \
+              --draft \
+              --title "Zownload CLI v$version" \
+              --notes "Draft CLI release for Zownload v$version. Review assets and SHA256SUMS before publishing."
+          fi
