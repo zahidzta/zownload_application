@@ -198,7 +198,8 @@ pub(crate) fn analyze_with_cache_data(
             output.stdout
         } else {
             if !cancel.load(Ordering::SeqCst) {
-                if let Some(target) = super::site_fallbacks::resolve_fallback(&parsed, &output.stderr)
+                if let Some(target) =
+                    super::site_fallbacks::resolve_fallback(&parsed, &output.stderr)
                 {
                     let retry_args = arguments_with_options(
                         paths,
@@ -1024,9 +1025,9 @@ fn cover_from_fields(
     thumbnail: &Option<String>,
     thumbnails: &Option<Vec<Option<RawThumbnail>>>,
 ) -> Option<String> {
-    if let Some(image) = nonempty_str(thumbnail)
-        .filter(|image| !is_placeholder_thumbnail(image) && !is_unverified_yt_playlist_maxres(image))
-    {
+    if let Some(image) = nonempty_str(thumbnail).filter(|image| {
+        !is_placeholder_thumbnail(image) && !is_unverified_yt_playlist_maxres(image)
+    }) {
         return Some(image.to_owned());
     }
     if let Some(verified) = thumbnails.as_deref().and_then(|list| {
@@ -1178,7 +1179,9 @@ fn playlist_estimates(
         .filter(|duration| duration.is_finite() && *duration > 0.0)
         .collect();
     let total_duration_sec = if !durations.is_empty() && item_count > 0 {
-        if durations.len() == entries.len() && usize::try_from(item_count).ok() <= Some(entries.len()) {
+        if durations.len() == entries.len()
+            && usize::try_from(item_count).ok() <= Some(entries.len())
+        {
             durations.iter().sum::<f64>().round() as u64
         } else {
             let avg = durations.iter().sum::<f64>() / durations.len() as f64;
@@ -1345,7 +1348,9 @@ mod tests {
         assert_eq!(value["site"], "YouTube");
         assert_eq!(value["videoHeights"], json!([720, 360, 144]));
         assert_eq!(value["audioOutputBitrates"], json!([320, 256, 192, 128]));
-        let estimates = value["estimates"].as_array().expect("single estimates populated");
+        let estimates = value["estimates"]
+            .as_array()
+            .expect("single estimates populated");
         assert!(estimates.contains(&json!({
             "format": "mp3",
             "quality": { "type": "audio", "bitrate": 320 },
@@ -1708,14 +1713,20 @@ mod tests {
             "https://music.youtube.com/playlist?list=OLAK5uy_123",
             "https://youtu.be/uW13KuRrg1g",
         ] {
-            assert!(is_youtube_url(&parsed_url(yt).unwrap()), "expected YT: {yt}");
+            assert!(
+                is_youtube_url(&parsed_url(yt).unwrap()),
+                "expected YT: {yt}"
+            );
         }
         for other in [
             "https://vimeo.com/freewill/jazzinfernal",
             "https://notyoutube.com/watch?v=1",
             "https://soundcloud.com/artist/track",
         ] {
-            assert!(!is_youtube_url(&parsed_url(other).unwrap()), "unexpected YT: {other}");
+            assert!(
+                !is_youtube_url(&parsed_url(other).unwrap()),
+                "unexpected YT: {other}"
+            );
         }
 
         let paths = EnginePaths {
@@ -1725,10 +1736,16 @@ mod tests {
             #[cfg(target_os = "macos")]
             ffprobe: PathBuf::from(r"C:\App Data\engine\ffprobe"),
         };
-        let yt_args = arguments(&paths, "https://www.youtube.com/watch?v=uW13KuRrg1g", Mode::Single);
-        assert!(yt_args
-            .windows(2)
-            .any(|pair| pair == [OsString::from("--extractor-args"), OsString::from("youtube:player_skip=js")]));
+        let yt_args = arguments(
+            &paths,
+            "https://www.youtube.com/watch?v=uW13KuRrg1g",
+            Mode::Single,
+        );
+        assert!(yt_args.windows(2).any(|pair| pair
+            == [
+                OsString::from("--extractor-args"),
+                OsString::from("youtube:player_skip=js")
+            ]));
         assert!(yt_args
             .windows(2)
             .any(|pair| pair == [OsString::from("--retries"), OsString::from("0")]));
@@ -1767,7 +1784,11 @@ mod tests {
                 { "title": "Track 2", "url": "https://example.com/2", "duration": 180.0 }
             ]
         });
-        let playlist = parse_result(PLAYLIST_URL, &serde_json::to_vec(&playlist_entries).unwrap()).unwrap();
+        let playlist = parse_result(
+            PLAYLIST_URL,
+            &serde_json::to_vec(&playlist_entries).unwrap(),
+        )
+        .unwrap();
         let playlist_val = serde_json::to_value(playlist).unwrap();
         assert_eq!(
             playlist_val["estimates"],
@@ -1787,8 +1808,14 @@ mod tests {
                 { "title": "Track 1", "url": "https://example.com/1" }
             ]
         });
-        let fallback = parse_result(PLAYLIST_URL, &serde_json::to_vec(&playlist_top_duration).unwrap()).unwrap();
+        let fallback = parse_result(
+            PLAYLIST_URL,
+            &serde_json::to_vec(&playlist_top_duration).unwrap(),
+        )
+        .unwrap();
         let fallback_val = serde_json::to_value(fallback).unwrap();
-        assert!(fallback_val["estimates"].as_array().is_some_and(|arr| arr.len() == 4));
+        assert!(fallback_val["estimates"]
+            .as_array()
+            .is_some_and(|arr| arr.len() == 4));
     }
 }

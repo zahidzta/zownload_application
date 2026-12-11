@@ -274,7 +274,15 @@ fn download_args(
     height: Option<u32>,
     cached_info_path: Option<&Path>,
 ) -> Vec<OsString> {
-    download_args_with_options(paths, request, work_dir, height, cached_info_path, None, false)
+    download_args_with_options(
+        paths,
+        request,
+        work_dir,
+        height,
+        cached_info_path,
+        None,
+        false,
+    )
 }
 
 fn download_args_with_options(
@@ -288,15 +296,13 @@ fn download_args_with_options(
 ) -> Vec<OsString> {
     let mut args = common(paths);
     if cached_info_path.is_none()
-        && Url::parse(&request.url).is_ok_and(|parsed| super::site_fallbacks::is_tiktok_url(&parsed))
+        && Url::parse(&request.url)
+            .is_ok_and(|parsed| super::site_fallbacks::is_tiktok_url(&parsed))
     {
         args.extend(["--impersonate".into(), "chrome".into()]);
     }
     if skip_youtube_js && cached_info_path.is_none() {
-        args.extend([
-            "--extractor-args".into(),
-            "youtube:player_skip=js".into(),
-        ]);
+        args.extend(["--extractor-args".into(), "youtube:player_skip=js".into()]);
     }
     if let Some(referer) = referer {
         args.extend(["--referer".into(), referer.into()]);
@@ -456,7 +462,10 @@ impl Lines {
         let mut streams = Vec::with_capacity(2);
         for (format_raw, size_raw) in [(fields[1], fields[2]), (fields[3], fields[4])] {
             let format_id = format_raw.trim();
-            if format_id.is_empty() || streams.iter().any(|s: &PlannedStream| s.format_id == format_id)
+            if format_id.is_empty()
+                || streams
+                    .iter()
+                    .any(|s: &PlannedStream| s.format_id == format_id)
             {
                 continue;
             }
@@ -482,7 +491,10 @@ impl Lines {
     }
 
     fn clamp_percent(&mut self, raw_percent: f64) -> f64 {
-        let clamped = raw_percent.clamp(0.0, 100.0).max(self.max_percent).min(100.0);
+        let clamped = raw_percent
+            .clamp(0.0, 100.0)
+            .max(self.max_percent)
+            .min(100.0);
         self.max_percent = clamped;
         clamped
     }
@@ -2608,19 +2620,13 @@ fn main() {
         assert!(cached.iter().any(|arg| arg == FORMATS_PRINT));
         assert!(!cached.iter().any(|arg| arg == "--extractor-args"));
 
-        let uncached = download_args_with_options(
-            &paths,
-            &req,
-            Path::new("."),
-            None,
-            None,
-            None,
-            true,
-        );
-        assert!(uncached.windows(2).any(|pair| pair == [
-            OsString::from("--extractor-args"),
-            OsString::from("youtube:player_skip=js"),
-        ]));
+        let uncached =
+            download_args_with_options(&paths, &req, Path::new("."), None, None, None, true);
+        assert!(uncached.windows(2).any(|pair| pair
+            == [
+                OsString::from("--extractor-args"),
+                OsString::from("youtube:player_skip=js"),
+            ]));
     }
 
     #[test]

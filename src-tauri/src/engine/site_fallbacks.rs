@@ -44,7 +44,10 @@ pub(crate) fn is_vimeo_url(url: &Url) -> bool {
     let Some(host) = url.host_str() else {
         return false;
     };
-    matches!(host.to_ascii_lowercase().as_str(), "vimeo.com" | "www.vimeo.com")
+    matches!(
+        host.to_ascii_lowercase().as_str(),
+        "vimeo.com" | "www.vimeo.com"
+    )
 }
 
 pub(crate) fn is_reddit_url(url: &Url) -> bool {
@@ -59,9 +62,7 @@ fn extract_vimeo_id_from_stderr(stderr_text: &str) -> Option<String> {
         };
         let rest = line[pos + marker.len()..].trim_start();
         let digits: String = rest.chars().take_while(|ch| ch.is_ascii_digit()).collect();
-        if (5..=20).contains(&digits.len())
-            && rest[digits.len()..].starts_with(':')
-        {
+        if (5..=20).contains(&digits.len()) && rest[digits.len()..].starts_with(':') {
             return Some(digits);
         }
     }
@@ -130,7 +131,10 @@ fn extract_reddit_id_from_url(url: &Url) -> Option<String> {
             }
         }
     }
-    if url.host_str().is_some_and(|h| h.eq_ignore_ascii_case("redd.it")) {
+    if url
+        .host_str()
+        .is_some_and(|h| h.eq_ignore_ascii_case("redd.it"))
+    {
         if let Some(id) = url.path_segments().and_then(|mut s| s.next()) {
             if (5..=12).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric()) {
                 return Some(id.to_owned());
@@ -271,9 +275,7 @@ fn extract_reddit_subreddit_from_url(url: &Url) -> Option<String> {
             if let Some(sub) = segments.next() {
                 if !sub.is_empty()
                     && sub.len() <= 64
-                    && sub
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    && sub.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
                 {
                     return Some(sub.to_owned());
                 }
@@ -283,7 +285,10 @@ fn extract_reddit_subreddit_from_url(url: &Url) -> Option<String> {
     None
 }
 
-fn resolve_reddit_shortlink(client: &Client, input_url: &Url) -> Option<(Option<String>, Option<String>)> {
+fn resolve_reddit_shortlink(
+    client: &Client,
+    input_url: &Url,
+) -> Option<(Option<String>, Option<String>)> {
     let resp = client.get(input_url.as_str()).send().ok()?;
     let final_url = resp.url();
     Some((
@@ -408,10 +413,7 @@ pub(crate) fn patch_analysis_json(bytes: &[u8], target: &FallbackTarget) -> Vec<
         }
     }
     if let Some(extractor_key) = &target.extractor_key {
-        obj.insert(
-            "extractor_key".into(),
-            Value::String(extractor_key.clone()),
-        );
+        obj.insert("extractor_key".into(), Value::String(extractor_key.clone()));
     }
     serde_json::to_vec(&value).unwrap_or_else(|_| bytes.to_vec())
 }
@@ -429,7 +431,9 @@ mod tests {
         ] {
             assert!(is_tiktok_url(&Url::parse(url).unwrap()), "{url}");
         }
-        assert!(!is_tiktok_url(&Url::parse("https://nottiktok.com/1").unwrap()));
+        assert!(!is_tiktok_url(
+            &Url::parse("https://nottiktok.com/1").unwrap()
+        ));
 
         for url in [
             "https://vimeo.com/freewill/jazzinfernal",
@@ -437,7 +441,9 @@ mod tests {
         ] {
             assert!(is_vimeo_url(&Url::parse(url).unwrap()), "{url}");
         }
-        assert!(!is_vimeo_url(&Url::parse("https://player.vimeo.com/video/1246752032").unwrap()));
+        assert!(!is_vimeo_url(
+            &Url::parse("https://player.vimeo.com/video/1246752032").unwrap()
+        ));
 
         for url in [
             "https://www.reddit.com/r/WhoFeedsWhoHere/s/FbdVxfrhpm",
@@ -446,13 +452,17 @@ mod tests {
         ] {
             assert!(is_reddit_url(&Url::parse(url).unwrap()), "{url}");
         }
-        assert!(!is_reddit_url(&Url::parse("https://example.com/1").unwrap()));
+        assert!(!is_reddit_url(
+            &Url::parse("https://example.com/1").unwrap()
+        ));
     }
 
     #[test]
     fn vimeo_embed_resolves_from_vanity_url_and_login_error() {
-        let url = Url::parse("https://vimeo.com/freewill/jazzinfernal?share=copy&fl=cl&fe=ci").unwrap();
-        let stderr = b"ERROR: [vimeo] 1246752032: The web client only works when logged-in. Use --cookies";
+        let url =
+            Url::parse("https://vimeo.com/freewill/jazzinfernal?share=copy&fl=cl&fe=ci").unwrap();
+        let stderr =
+            b"ERROR: [vimeo] 1246752032: The web client only works when logged-in. Use --cookies";
         let target = resolve_vimeo_embed(&url, stderr).expect("vimeo fallback");
         assert_eq!(target.url, "https://player.vimeo.com/video/1246752032");
         assert_eq!(target.referer.as_deref(), Some("https://vimeo.com/"));
@@ -467,10 +477,14 @@ mod tests {
     #[test]
     fn reddit_id_and_mediaembed_and_mpd_parsers_work() {
         let stderr = "WARNING: [Reddit] Session request failed: HTTP Error 403: Blocked\nERROR: [Reddit] 1wey3kx: Account authentication is required.";
-        assert_eq!(extract_reddit_id_from_stderr(stderr).as_deref(), Some("1wey3kx"));
+        assert_eq!(
+            extract_reddit_id_from_stderr(stderr).as_deref(),
+            Some("1wey3kx")
+        );
         assert_eq!(
             extract_reddit_id_from_url(
-                &Url::parse("https://www.reddit.com/r/WhoFeedsWhoHere/comments/1wey3kx/slug/").unwrap()
+                &Url::parse("https://www.reddit.com/r/WhoFeedsWhoHere/comments/1wey3kx/slug/")
+                    .unwrap()
             )
             .as_deref(),
             Some("1wey3kx")
@@ -522,7 +536,8 @@ mod tests {
         assert_eq!(patched_vimeo["uploader"], "Will Niava");
         assert_eq!(patched_vimeo["duration"], 1008);
 
-        let reddit_raw = br#"{"id":"DASHPlaylist","title":"DASHPlaylist","extractor_key":"generic"}"#;
+        let reddit_raw =
+            br#"{"id":"DASHPlaylist","title":"DASHPlaylist","extractor_key":"generic"}"#;
         let reddit_target = FallbackTarget {
             url: "https://v.redd.it/zm3d8lt9w7ph1/DASHPlaylist.mpd".into(),
             referer: None,
