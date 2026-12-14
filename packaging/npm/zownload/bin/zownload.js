@@ -8,10 +8,10 @@ const { spawnSync } = require("node:child_process");
 const path = require("node:path");
 
 const TARGETS = {
-  "win32-x64": { pkg: "@zownload/cli-win32-x64", bin: "bin/zownload.exe" },
-  "darwin-arm64": { pkg: "@zownload/cli-darwin-arm64", bin: "bin/zownload" },
-  "darwin-x64": { pkg: "@zownload/cli-darwin-x64", bin: "bin/zownload" },
-  "linux-x64": { pkg: "@zownload/cli-linux-x64", bin: "bin/zownload" },
+  "win32-x64": { pkg: "@zahidzta/zownload-win32-x64", bin: "bin/zownload.exe" },
+  "darwin-arm64": { pkg: "@zahidzta/zownload-darwin-arm64", bin: "bin/zownload" },
+  "darwin-x64": { pkg: "@zahidzta/zownload-darwin-x64", bin: "bin/zownload" },
+  "linux-x64": { pkg: "@zahidzta/zownload-linux-x64", bin: "bin/zownload" },
 };
 
 function resolveBinary() {
@@ -23,7 +23,7 @@ function resolveBinary() {
   const target = TARGETS[key];
   if (!target) {
     console.error(
-      `Unsupported platform '${key}' for zownload-cli. Supported targets: ${Object.keys(TARGETS).join(", ")}.`
+      `Unsupported platform '${key}' for zownload. Supported targets: ${Object.keys(TARGETS).join(", ")}.`
     );
     process.exit(1);
   }
@@ -33,7 +33,7 @@ function resolveBinary() {
     return path.join(path.dirname(pkgJsonPath), target.bin);
   } catch {
     console.error(
-      `Could not find native binary package '${target.pkg}'. Reinstall with 'npm install -g zownload-cli' (do not pass --omit=optional).`
+      `Could not find native binary package '${target.pkg}'. Reinstall with 'npm install -g @zahidzta/zownload' (do not pass --omit=optional).`
     );
     process.exit(1);
   }

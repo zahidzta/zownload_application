@@ -8,8 +8,9 @@ Zownload is a simple, local, zero-telemetry app to download videos and audio as 
 
 ## Supported platforms
 
-- **Supported:** Windows, Linux, and Android.
-- **macOS:** No build is available yet (deferred post-v1 due to lack of Mac hardware for testing). If you would like to help create and validate a macOS release, see [Contributing](#contributing).
+- **Desktop & Mobile app:** Windows, Linux, and Android.
+- **CLI (Terminal):** Windows x64, Linux x64, and macOS (Apple Silicon & Intel).
+- **macOS desktop app:** No GUI build is available yet (deferred post-v1 due to lack of Mac hardware for testing). macOS users can already use the CLI via Homebrew or npm. If you would like to help create and validate a macOS desktop release, see [Contributing](#contributing).
 - **iOS:** Excluded.
 
 ## Supported sites
@@ -32,11 +33,52 @@ Zownload supports hundreds of sites, including:
 ## Download
 
 - **Official download page:** [Download Zownload](https://zahidzta.github.io/zownload_application/)
-- **GitHub Releases:** [All releases](https://github.com/zahidzta/zownload_application/releases) (`app-v<version>`)
-
-> **Coming soon:** A terminal (CLI) version of Zownload is on the way.
+- **GitHub Releases:** [All releases](https://github.com/zahidzta/zownload_application/releases) (`app-v<version>` for desktop/Android, `cli-v<version>` for CLI)
+- **CLI package managers:** Homebrew (`brew install zahidzta/zownload/zownload`) and npm (`npm install -g @zahidzta/zownload`)
 
 ## Installation
+
+### CLI (Windows, macOS, Linux)
+
+Install the standalone terminal version of Zownload with a package manager:
+
+- **Homebrew (macOS & Linux):**
+  ```sh
+  brew install zahidzta/zownload/zownload
+  ```
+  *(or `brew tap zahidzta/zownload && brew install zownload`)*
+
+- **npm (Windows, macOS & Linux — requires Node.js 18+):**
+  ```sh
+  npm install -g @zahidzta/zownload
+  ```
+
+- **Direct binaries:** Download `zownload-cli-<platform>` from [GitHub Releases](https://github.com/zahidzta/zownload_application/releases) (`cli-v<version>`).
+
+**CLI usage:**
+
+```sh
+# Full interactive mode (prompts for URL, then arrow keys + Enter for format and quality)
+zownload
+
+# Analyze a URL and prompt for format and quality
+zownload "https://..."
+
+# Analyze a URL with audio or video preselected (prompts only for quality)
+zownload "https://..." audio
+zownload "https://..." video
+
+# Save to a specific output folder (defaults to current working directory)
+# Playlists prompt whether to save as a folder or a .zip archive
+zownload "https://...playlist..." -o ./downloads
+
+# Check, install, or update local engine binaries
+zownload engine status
+zownload engine install
+zownload engine update
+```
+
+On first run, `zownload` reuses an installed Zownload Desktop engine read-only when available, or automatically downloads and SHA-256 verifies its own local `yt-dlp`, `FFmpeg`, and `QuickJS` binaries.
 
 ### Windows x64 (Windows 10 1803+ / Windows 11)
 

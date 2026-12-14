@@ -7,7 +7,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <title>zownload · Descarga MP3 y MP4 desde casi cualquier web</title>
-  <meta name="description" content="Descarga MP3 y MP4 de sitios compatibles con yt-dlp. Una URL basta para una playlist completa. Gratis, de código abierto, sin cuentas. Windows, Linux y Android.">
+  <meta name="description" content="Descarga MP3 y MP4 de sitios compatibles con yt-dlp. Una URL basta para una playlist completa. Gratis, de código abierto, sin cuentas. Windows, Linux, Android y CLI.">
   <link rel="icon" type="image/png" href="zownload-icon.png">
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -79,9 +79,9 @@
               <span class="hero-platform-dot" aria-hidden="true"></span>
               <span>Android</span>
             </li>
-            <li class="hero-platform-item hero-platform-soon">
+            <li class="hero-platform-item">
+              <span class="hero-platform-dot" aria-hidden="true"></span>
               <span>CLI</span>
-              <span class="platform-soon-tag" data-i18n="platforms.soon">Próximamente</span>
             </li>
           </ul>
         </div>
@@ -450,8 +450,8 @@
           </div>
 
           <!-- CLI -->
-          <div class="platform platform-soon reveal" id="platform-cli">
-            <span class="platform-badge badge-muted" data-i18n="downloads.cli.badge">Próximamente</span>
+          <div class="platform reveal" id="platform-cli">
+            <span class="platform-badge badge-collab" data-i18n="downloads.cli.badge">Disponible</span>
             <div class="platform-head">
               <span class="platform-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none">
@@ -461,11 +461,77 @@
               </span>
               <div>
                 <h3 data-i18n="downloads.cli.name">CLI (Terminal)</h3>
-                <p class="platform-note" data-i18n="downloads.cli.note">Línea de comandos · Multiplataforma</p>
+                <p class="platform-note" data-i18n="downloads.cli.note">Windows · Linux · macOS · v1.1.0</p>
               </div>
             </div>
-            <p class="platform-desc" data-i18n="downloads.cli.desc">El mismo motor local de Zownload directamente en tu terminal, pensado para scripts y flujos rápidos.</p>
-            <span class="btn btn-disabled btn-block" aria-disabled="true" data-i18n="downloads.cli.btn">Disponible pronto</span>
+            <p class="platform-desc" data-i18n="downloads.cli.desc">El mismo motor local en tu terminal con menús con flechas y barra de progreso.</p>
+            <div class="cli-cmd-list">
+              <div class="cli-cmd-row">
+                <span class="cli-cmd-label">Homebrew</span>
+                <div class="cli-cmd-box">
+                  <code>brew install zahidzta/zownload/zownload</code>
+                  <button type="button" class="cli-copy-btn" data-copy="brew install zahidzta/zownload/zownload" data-i18n="copy.btn">Copiar</button>
+                </div>
+              </div>
+              <div class="cli-cmd-row">
+                <span class="cli-cmd-label">npm</span>
+                <div class="cli-cmd-box">
+                  <code>npm install -g @zahidzta/zownload</code>
+                  <button type="button" class="cli-copy-btn" data-copy="npm install -g @zahidzta/zownload" data-i18n="copy.btn">Copiar</button>
+                </div>
+              </div>
+            </div>
+            <div class="cli-actions">
+              <a class="btn btn-primary" href="#cli-uso">
+                <span data-i18n="downloads.cli.usageBtn">Cómo usar el CLI</span>
+              </a>
+              <a class="btn btn-secondary" href="https://github.com/zahidzta/zownload_application/releases/tag/cli-v1.1.0" target="_blank" rel="noopener noreferrer">
+                <span data-i18n="downloads.cli.binBtn">Binarios</span>
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <div class="cli-usage reveal" id="cli-uso">
+          <div class="cli-usage-head">
+            <div>
+              <h3 data-i18n="cli.title">Cómo usar Zownload CLI</h3>
+              <p data-i18n="cli.sub">Navega las opciones con las flechas del teclado y presiona Enter. En playlists elige guardar en carpeta o archivo .zip.</p>
+            </div>
+          </div>
+          <div class="cli-usage-grid">
+            <div class="cli-usage-item">
+              <p class="cli-usage-label" data-i18n="cli.c1.t">Modo interactivo completo</p>
+              <div class="cli-cmd-box">
+                <code>zownload</code>
+                <button type="button" class="cli-copy-btn" data-copy="zownload" data-i18n="copy.btn">Copiar</button>
+              </div>
+              <p class="cli-usage-desc" data-i18n="cli.c1.d">Pide la URL, analiza el enlace y te deja elegir formato y calidad con las flechas.</p>
+            </div>
+            <div class="cli-usage-item">
+              <p class="cli-usage-label" data-i18n="cli.c2.t">Analizar URL directamente</p>
+              <div class="cli-cmd-box">
+                <code>zownload "https://..."</code>
+                <button type="button" class="cli-copy-btn" data-copy='zownload "https://..."' data-i18n="copy.btn">Copiar</button>
+              </div>
+              <p class="cli-usage-desc" data-i18n="cli.c2.d">Analiza de inmediato y pregunta formato, calidad y salida .zip en playlists.</p>
+            </div>
+            <div class="cli-usage-item">
+              <p class="cli-usage-label" data-i18n="cli.c3.t">Elegir audio o video directo</p>
+              <div class="cli-cmd-box">
+                <code>zownload "https://..." audio</code>
+                <button type="button" class="cli-copy-btn" data-copy='zownload "https://..." audio' data-i18n="copy.btn">Copiar</button>
+              </div>
+              <p class="cli-usage-desc" data-i18n="cli.c3.d">Usa audio o video como segundo argumento para pedir solo la calidad.</p>
+            </div>
+            <div class="cli-usage-item">
+              <p class="cli-usage-label" data-i18n="cli.c4.t">Carpeta de salida y motor</p>
+              <div class="cli-cmd-box">
+                <code>zownload "https://..." -o ./downloads</code>
+                <button type="button" class="cli-copy-btn" data-copy='zownload "https://..." -o ./downloads' data-i18n="copy.btn">Copiar</button>
+              </div>
+              <p class="cli-usage-desc" data-i18n="cli.c4.d">Por defecto guarda en la carpeta actual. Usa zownload engine status/update para gestionar el motor.</p>
+            </div>
           </div>
         </div>
       </div>

@@ -11,7 +11,7 @@ const I18N = {
     'skip': 'Saltar al contenido',
     'lang.switch': 'Cambiar a inglés',
     'title': 'zownload · Descarga MP3 y MP4 desde casi cualquier web',
-    'meta.desc': 'Descarga MP3 y MP4 de sitios compatibles con yt-dlp. Una URL basta para una playlist completa. Gratis, de código abierto, sin cuentas. Windows, Linux y Android.',
+    'meta.desc': 'Descarga MP3 y MP4 de sitios compatibles con yt-dlp. Una URL basta para una playlist completa. Gratis, de código abierto, sin cuentas. Windows, Linux, Android y CLI.',
     'nav.features': 'Características',
     'nav.how': 'Cómo funciona',
     'nav.downloads': 'Descargas',
@@ -94,10 +94,23 @@ const I18N = {
     'downloads.mac.desc': '¿Usas Mac? Buscamos colaboradores para compilar, probar y validar la versión de macOS. ¡Toda ayuda es bienvenida!',
     'downloads.mac.btn': 'Colaborar en GitHub',
     'downloads.cli.name': 'CLI (Terminal)',
-    'downloads.cli.note': 'Línea de comandos · Multiplataforma',
-    'downloads.cli.badge': 'Próximamente',
-    'downloads.cli.desc': 'El mismo motor local de Zownload directamente en tu terminal, pensado para scripts y flujos rápidos.',
-    'downloads.cli.btn': 'Disponible pronto',
+    'downloads.cli.note': 'Windows · Linux · macOS · v1.1.0',
+    'downloads.cli.badge': 'Disponible',
+    'downloads.cli.desc': 'El mismo motor local en tu terminal con menús con flechas y barra de progreso.',
+    'downloads.cli.usageBtn': 'Cómo usar el CLI',
+    'downloads.cli.binBtn': 'Binarios',
+    'cli.title': 'Cómo usar Zownload CLI',
+    'cli.sub': 'Navega las opciones con las flechas del teclado y presiona Enter. En playlists elige guardar en carpeta o archivo .zip.',
+    'cli.c1.t': 'Modo interactivo completo',
+    'cli.c1.d': 'Pide la URL, analiza el enlace y te deja elegir formato y calidad con las flechas.',
+    'cli.c2.t': 'Analizar URL directamente',
+    'cli.c2.d': 'Analiza de inmediato y pregunta formato, calidad y salida .zip en playlists.',
+    'cli.c3.t': 'Elegir audio o video directo',
+    'cli.c3.d': 'Usa audio o video como segundo argumento para pedir solo la calidad.',
+    'cli.c4.t': 'Carpeta de salida y motor',
+    'cli.c4.d': 'Por defecto guarda en la carpeta actual. Usa zownload engine status/update para gestionar el motor.',
+    'copy.btn': 'Copiar',
+    'copy.done': 'Copiado',
     'trust.text': 'Tu equipo hace el trabajo. Nada sale de él.',
     'trust.sub': 'El motor yt-dlp + ffmpeg se ejecuta localmente. Sin servidores, sin cuentas, sin seguimiento.',
     'trust.link': 'Leer el código',
@@ -109,7 +122,7 @@ const I18N = {
     'skip': 'Skip to content',
     'lang.switch': 'Switch to Spanish',
     'title': 'zownload · Download MP3 and MP4 from almost any site',
-    'meta.desc': 'Download MP3 and MP4 from yt-dlp-supported sites. One URL is enough for a whole playlist. Free, open source, no accounts. Windows, Linux and Android.',
+    'meta.desc': 'Download MP3 and MP4 from yt-dlp-supported sites. One URL is enough for a whole playlist. Free, open source, no accounts. Windows, Linux, Android and CLI.',
     'nav.features': 'Features',
     'nav.how': 'How it works',
     'nav.downloads': 'Downloads',
@@ -192,10 +205,23 @@ const I18N = {
     'downloads.mac.desc': 'On a Mac? We welcome collaborators to help build, test, and validate the macOS release. Jump in on GitHub!',
     'downloads.mac.btn': 'Contribute on GitHub',
     'downloads.cli.name': 'CLI (Terminal)',
-    'downloads.cli.note': 'Command line · Cross-platform',
-    'downloads.cli.badge': 'Coming soon',
-    'downloads.cli.desc': 'The same local Zownload engine right from your terminal, built for scripts and fast workflows.',
-    'downloads.cli.btn': 'Available soon',
+    'downloads.cli.note': 'Windows · Linux · macOS · v1.1.0',
+    'downloads.cli.badge': 'Available',
+    'downloads.cli.desc': 'The same local engine in your terminal with arrow-key menus and a progress bar.',
+    'downloads.cli.usageBtn': 'How to use the CLI',
+    'downloads.cli.binBtn': 'Binaries',
+    'cli.title': 'How to use Zownload CLI',
+    'cli.sub': 'Navigate options with arrow keys and press Enter. For playlists, choose between a folder or a .zip archive.',
+    'cli.c1.t': 'Full interactive mode',
+    'cli.c1.d': 'Prompts for a URL, analyzes the link, and lets you pick format and quality with arrow keys.',
+    'cli.c2.t': 'Analyze a URL directly',
+    'cli.c2.d': 'Analyzes immediately and prompts for format, quality, and .zip output on playlists.',
+    'cli.c3.t': 'Preselect audio or video',
+    'cli.c3.d': 'Pass audio or video as the second argument to prompt only for quality.',
+    'cli.c4.t': 'Output folder & engine',
+    'cli.c4.d': 'Defaults to your current folder. Use zownload engine status/update to manage local binaries.',
+    'copy.btn': 'Copy',
+    'copy.done': 'Copied',
     'trust.text': 'Your device does the work. Nothing leaves it.',
     'trust.sub': 'The yt-dlp + ffmpeg engine runs locally. No servers, no accounts, no tracking.',
     'trust.link': 'Read the code',
@@ -720,6 +746,24 @@ if (window.matchMedia('(prefers-reduced-motion: no-preference)').matches) {
 } else {
   document.querySelectorAll('.reveal').forEach((el) => el.classList.add('in'))
 }
+
+/* ---------- Copiar comandos CLI ---------- */
+
+document.querySelectorAll('[data-copy]').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const value = btn.dataset.copy
+    if (!value) return
+    try {
+      await navigator.clipboard.writeText(value)
+      btn.textContent = t(locale, 'copy.done')
+      window.setTimeout(() => {
+        btn.textContent = t(locale, 'copy.btn')
+      }, 1800)
+    } catch {
+      /* portapapeles no disponible */
+    }
+  })
+})
 
 /* ---------- Inicio ---------- */
 

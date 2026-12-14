@@ -86,13 +86,14 @@ test("renderAll generates Homebrew, WinGet, and all five npm packages cleanly", 
     assert.ok(!installerYaml.includes("{{"));
 
     const wrapperPkg = JSON.parse(
-      fs.readFileSync(path.join(result.npm, "zownload-cli/package.json"), "utf8")
+      fs.readFileSync(path.join(result.npm, "zownload/package.json"), "utf8")
     );
+    assert.equal(wrapperPkg.name, "@zahidzta/zownload");
     assert.equal(wrapperPkg.version, "1.2.3");
-    assert.equal(wrapperPkg.optionalDependencies["@zownload/cli-win32-x64"], "1.2.3");
-    assert.ok(fs.existsSync(path.join(result.npm, "zownload-cli/LICENSE")));
-    assert.ok(fs.existsSync(path.join(result.npm, "@zownload/cli-win32-x64/bin/zownload.exe")));
-    assert.ok(fs.existsSync(path.join(result.npm, "@zownload/cli-darwin-arm64/bin/zownload")));
+    assert.equal(wrapperPkg.optionalDependencies["@zahidzta/zownload-win32-x64"], "1.2.3");
+    assert.ok(fs.existsSync(path.join(result.npm, "zownload/LICENSE")));
+    assert.ok(fs.existsSync(path.join(result.npm, "@zahidzta/zownload-win32-x64/bin/zownload.exe")));
+    assert.ok(fs.existsSync(path.join(result.npm, "@zahidzta/zownload-darwin-arm64/bin/zownload")));
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

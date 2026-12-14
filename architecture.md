@@ -1,6 +1,6 @@
 # Zownload Architecture
 
-Zownload is a local-first, zero-telemetry desktop and mobile media downloader built with **Tauri v2**, **React 19 + TypeScript + Zustand + Tailwind CSS**, and a **Rust** backend wrapping **`yt-dlp`**, **`FFmpeg`** (with static LAME + zlib), and **`QuickJS`** (`CPython` embedded on Android).
+Zownload is a local-first, zero-telemetry desktop, mobile, and CLI media downloader built with **Tauri v2**, **React 19 + TypeScript + Zustand + Tailwind CSS**, and a shared **Rust** core (`zownload-core`) wrapping **`yt-dlp`**, **`FFmpeg`** (with static LAME + zlib), and **`QuickJS`** (`CPython` embedded on Android).
 
 This document is designed for human contributors and AI coding assistants. Pass this file as context to start implementing features or fixing bugs safely without breaking cross-platform contracts or CI checks.
 
@@ -9,12 +9,14 @@ This document is designed for human contributors and AI coding assistants. Pass 
 ## 1. Design Invariants & Core Rules
 
 1. **Zero telemetry & local-only execution:** No analytics, crash reporters, or third-party servers. Network calls only go to media hosts (via `yt-dlp` / HTTP fallbacks) and GitHub Releases (explicit update checks).
-2. **Strict TS ↔ Rust contract parity:** Every public command, event, and payload type is mirrored between [shared/contract.ts](shared/contract.ts) and [src-tauri/src/contract.rs](src-tauri/src/contract.rs), validated against [tests/contract-fixtures.json](tests/contract-fixtures.json) by both `npm run check:contracts` and `cargo test --test contract_parity`.
-3. **Single active download worker:** The queue executes one item (or one playlist item sequentially) at a time on both desktop (`queue.rs`) and Android (`android_queue.rs`), using durable SQLite state transitions.
-4. **Desktop vs. Android parity:**
-   - Behavioral changes to analysis, size estimates, multi-stream progress tracking, fallback extractors, or status transitions must be kept aligned between Rust desktop modules (`src-tauri/src/engine/`) and the Android Python runner ([src-tauri/gen/android/app/src/main/assets/engine_runner.py](src-tauri/gen/android/app/src/main/assets/engine_runner.py)).
-5. **Process supervision & security:** Desktop child processes (`yt-dlp`, `ffmpeg`, `qjs`) run under OS process-tree supervision ([src-tauri/src/engine/process/windows.rs](src-tauri/src/engine/process/windows.rs) Job Objects on Windows; process groups on Unix in [src-tauri/src/engine/process/unix.rs](src-tauri/src/engine/process/unix.rs)), with pinned JS runtimes (`--no-js-runtimes --js-runtimes quickjs:...`) and `shell`-free argument arrays.
-6. **Formatting & lint gate:** CI runs `cargo fmt --check`, `npm run check:contracts`, `npm run build`, `npm run test:ui`, and `cargo test`.
+2. **Strict TS ↔ Rust contract parity:** Every public command, event, and payload type is mirrored between [shared/contract.ts](shared/contract.ts) and [crates/zownload-core/src/contract.rs](crates/zownload-core/src/contract.rs), validated against [tests/contract-fixtures.json](tests/contract-fixtures.json) by both `npm run check:contracts` and `cargo test --test contract_parity`.
+3. **Single active download worker:** The queue executes one item (or one playlist item sequentially) at a time on both desktop (`crates/zownload-core/src/engine/queue.rs`) and Android (`src-tauri/src/engine/android_queue.rs`), using durable SQLite state transitions.
+4. **Desktop / CLI / Android parity:**
+   - Desktop and the standalone CLI (`zownload-cli`) share the exact same Rust engine (`crates/zownload-core/src/engine/`).
+   - Behavioral changes to analysis, size estimates, multi-stream progress tracking, fallback extractors, or status transitions must be kept aligned between `crates/zownload-core/src/engine/` and the Android Python runner ([src-tauri/gen/android/app/src/main/assets/engine_runner.py](src-tauri/gen/android/app/src/main/assets/engine_runner.py)).
+5. **Process supervision & security:** Desktop and CLI child processes (`yt-dlp`, `ffmpeg`, `qjs`) run under OS process-tree supervision ([crates/zownload-core/src/engine/process/windows.rs](crates/zownload-core/src/engine/process/windows.rs) Job Objects on Windows; process groups on Unix in [crates/zownload-core/src/engine/process/unix.rs](crates/zownload-core/src/engine/process/unix.rs)), with pinned JS runtimes (`--no-js-runtimes --js-runtimes quickjs:...`) and `shell`-free argument arrays.
+6. **Isolated Cargo workspaces:** `crates/Cargo.toml` manages `zownload-core` and `zownload-cli`, while `src-tauri/Cargo.toml` stays an independent crate with a path dependency on `zownload-core` (no root `Cargo.toml`, preserving `src-tauri/Cargo.lock`, `src-tauri/target/`, `build.rs`, desktop release workflows, Android Gradle `rootDirRel`, and `scripts/release-compliance/build-compliance-bundle.py`).
+7. **Formatting & lint gate:** CI runs `cargo fmt --check`, `npm run check:contracts`, `npm run build`, `npm run test:ui`, and `cargo test`.
 
 ---
 
@@ -24,15 +26,17 @@ This document is designed for human contributors and AI coding assistants. Pass 
 | --- | --- |
 | [src/](src) | React 19 UI, Zustand download flow store ([src/state/downloadFlow.ts](src/state/downloadFlow.ts)), UI transport abstraction ([src/transport/](src/transport)), i18n wrapper ([src/i18n.ts](src/i18n.ts)), formatting helpers ([src/utils/formatSize.ts](src/utils/formatSize.ts)). |
 | [shared/](shared) | Shared TypeScript IPC contract ([shared/contract.ts](shared/contract.ts)) and EN/ES translation catalogs ([shared/i18n/en.ts](shared/i18n/en.ts), [shared/i18n/es.ts](shared/i18n/es.ts)). |
-| [src-tauri/src/](src-tauri/src) | Tauri backend (`lib.rs`, `commands/mod.rs`, `contract.rs`, `persistence/`, `engine/`, `app_update.rs`, `diagnostics.rs`, `external_links.rs`, `playlist.rs`). |
-| [src-tauri/src/engine/](src-tauri/src/engine) | Desktop download engine (`analysis.rs`, `single.rs`, `queue.rs`, `site_fallbacks.rs`, `updater.rs`, `zip_output.rs`, `process/`) and Android Rust bridge (`android.rs`, `android_contract.rs`, `android_queue.rs`, `android_zip.rs`). |
+| [crates/zownload-core/](crates/zownload-core) | Shared Rust core crate (`contract.rs`, `playlist.rs`, `diagnostics.rs`, `AnalysisCache`, `persistence/`, and desktop/CLI `engine/`). |
+| [crates/zownload-cli/](crates/zownload-cli) | Standalone `zownload` terminal binary (`args.rs`, `prompt.rs`, `progress.rs`, `engine_resolve.rs`, `engine_manager.rs`, `runner.rs`). |
+| [src-tauri/src/](src-tauri/src) | Tauri desktop/Android shell (`lib.rs` re-exporting `zownload-core`, `commands/mod.rs`, `app_update.rs`, `external_links.rs`, and Android bridge `engine/android*.rs`). |
 | [src-tauri/gen/android/](src-tauri/gen/android) | Android Kotlin shell, foreground service (`DownloadForegroundService.kt`), MediaStore / SAF output writers, CPython JNI bridge (`NativePythonBridge.kt`), and embedded [engine_runner.py](src-tauri/gen/android/app/src/main/assets/engine_runner.py). |
 | [tests/](tests) | Interactive Vitest/RTL UI tests (`tests/interactive/`), JS contract/shell tests (`tests/ui/`), Python engine tests ([tests/python/test_engine_runner.py](tests/python/test_engine_runner.py)), and JSON fixtures. |
 | [src-tauri/tests/](src-tauri/tests) | Rust integration tests (`contract_parity.rs`, `analysis_cli.rs`, `single_cli.rs`, `playlist_cli.rs`, `queue_lifecycle.rs`, `probation_queue.rs`, `process_tree*.rs`). |
-| [scripts/](scripts) | Engine build/hash-verification scripts (`engines/`, `windows-engine/`, `linux-release/`, `macos-release/`, `android-engine/`), Android release tools, and compliance verifiers (`release-compliance/`). |
+| [scripts/](scripts) | Engine build/hash-verification scripts (`engines/`, `windows-engine/`, `linux-release/`, `macos-release/`, `android-engine/`), CLI manifest renderer/tests (`cli-release/`), Android release tools, and compliance verifiers (`release-compliance/`). |
+| [packaging/](packaging) | Package-manager templates and publishing docs for Homebrew (`homebrew/`), WinGet (`winget/`), and npm (`npm/zownload/`). |
 | [docs/](docs) | Toolchain pins ([docs/toolchain.md](docs/toolchain.md)), locked engine sources ([docs/engine-sources.md](docs/engine-sources.md)), build recipes ([docs/engine-builds.md](docs/engine-builds.md)), notices, and support guide ([docs/SUPPORT.md](docs/SUPPORT.md)). |
 | [landing-page/](landing-page) | Static website deployed to GitHub Pages via [.github/workflows/pages.yml](.github/workflows/pages.yml). |
-| [.github/workflows/](.github/workflows) | CI (`ci.yml`), release pipelines (`windows-release.yml`, `android-release.yml`, `macos-release.yml`), and engine gate workflows (`gate-0b-engines.yml`, `gate-4b-runtime.yml`, `gate-5a-03-runtime.yml`). |
+| [.github/workflows/](.github/workflows) | CI (`ci.yml`), release pipelines (`windows-release.yml`, `android-release.yml`, `macos-release.yml`, `cli-release.yml`), and engine gate workflows (`gate-0b-engines.yml`, `gate-4b-runtime.yml`, `gate-5a-03-runtime.yml`). |
 
 ---
 
@@ -47,18 +51,26 @@ This document is designed for human contributors and AI coding assistants. Pass 
                                      v
 +-------------------------------------------------------------------------+
 | Tauri Commands & App State (src-tauri/src/commands/mod.rs, lib.rs)      |
-|   - ActiveAnalysis cancellation + AnalysisCache (single JSON & playlist)|
-|   - SQLite Persistence (src-tauri/src/persistence/*.rs)                 |
+|   - ActiveAnalysis cancellation + re-exported zownload-core APIs        |
 +------------------+-----------------------------------+------------------+
                    | Desktop (Win / Linux / macOS)     | Android (arm64-v8a)
                    v                                   v
 +----------------------------------+   +----------------------------------+
-| Desktop Engine (Rust)            |   | Android Engine Bridge            |
+| zownload-core (shared Rust)      |   | Android Engine Bridge            |
 | - analysis.rs + site_fallbacks   |   | - android_queue.rs + android_zip |
-| - queue.rs + single.rs           |   | - AndroidEnginePlugin.kt / JNI   |
-| - yt-dlp + FFmpeg + QuickJS      |   | - engine_runner.py (yt-dlp+FFmpeg|
-| - updater.rs (yt-dlp binary)     |   |   + QuickJS in embedded CPython) |
-+----------------------------------+   +----------------------------------+
+| - queue.rs + single.rs + zip     |   | - AndroidEnginePlugin.kt / JNI   |
+| - persistence/* + AnalysisCache  |   | - engine_runner.py (yt-dlp+FFmpeg|
+| - yt-dlp + FFmpeg + QuickJS      |   |   + QuickJS in embedded CPython) |
+| - updater.rs (yt-dlp binary)     |   +----------------------------------+
++----------------+-----------------+
+                 ^
+                 | Direct Rust API calls (no Tauri)
++----------------+-----------------+
+| zownload-cli (crates/zownload-cli)|
+| - args.rs + prompt.rs + progress |
+| - engine_resolve / engine_manager|
+| - runner.rs (single + playlist)  |
++----------------------------------+
 ```
 
 ### Frontend (`src/` & `shared/`)
@@ -70,10 +82,11 @@ This document is designed for human contributors and AI coding assistants. Pass 
   - [src/utils/formatSize.ts](src/utils/formatSize.ts) formats `estimatedBytes` into locale-aware `~X.X GB`, `~X.X MB`, or `~X KB` strings inside [SinglePreview.tsx](src/components/SinglePreview.tsx) and [PlaylistPreview.tsx](src/components/PlaylistPreview.tsx).
   - [QueueCard.tsx](src/components/QueueCard.tsx) renders a circular loading spinner (`animate-spin`) alongside `analyzing`, `postProcessing` (including `downloading` once it reaches `100%`), and `packaging` states.
 
-### Backend Core (`src-tauri/src/`)
+### Backend Core (`crates/zownload-core/` & `src-tauri/src/`)
 
+- **Core crate vs. Tauri host:** `zownload-core` has zero `tauri` dependencies and no `build.rs` resource panic. [src-tauri/src/lib.rs](src-tauri/src/lib.rs) injects `DESKTOP_BASELINE_HASHES` (emitted by [src-tauri/build.rs](src-tauri/build.rs) at compile time) into `engine::bootstrap_with_hashes` and re-exports `contract`, `diagnostics`, `persistence`, `playlist`, `AnalysisCache`, and desktop `engine` for Tauri commands and tests.
 - **IPC Contract & Wiring:**
-  - [src-tauri/src/contract.rs](src-tauri/src/contract.rs) mirrors [shared/contract.ts](shared/contract.ts).
+  - [crates/zownload-core/src/contract.rs](crates/zownload-core/src/contract.rs) mirrors [shared/contract.ts](shared/contract.ts).
   - [src-tauri/src/commands/mod.rs](src-tauri/src/commands/mod.rs) implements all 17 Tauri commands:
     - `analyze_url`
     - `enqueue_download`, `pause_download`, `resume_download`, `remove_download`, `get_queue`
@@ -110,6 +123,15 @@ This document is designed for human contributors and AI coding assistants. Pass 
 - **Python runner ([engine_runner.py](src-tauri/gen/android/app/src/main/assets/engine_runner.py)):** Runs inside embedded CPython (`arm64-v8a`) with bundled `yt-dlp`, `yt-dlp-ejs`, `FFmpeg`, and `QuickJS`. Implements the same YouTube `player_skip=js` + fallback, Vimeo/Reddit/SoundCloud fallbacks, single/playlist size estimates, continuous monotonic `ProgressTracker`, and `postProcessing` emission.
 - **Foreground service & Storage:** `DownloadForegroundService.kt` displays localized progress notifications, and `MediaStoreOutput.kt` / `SafOutput.kt` publish files without legacy storage permissions on Android 10+.
 
+### Standalone CLI Architecture (`crates/zownload-cli/`)
+
+- **Command surface (`args.rs`, `runner.rs`):** Supports `zownload`, `zownload "<url>"`, `zownload "<url>" audio|video`, `-o/--output <DIR>` (defaulting to current working directory), `-q/--quality <QUALITY>`, `--zip`/`--no-zip` for playlists, `--engine-dir <DIR>` (or `ZOWNLOAD_ENGINE_DIR`), and `zownload engine {status,install,update}`.
+- **Terminal UX (`prompt.rs`, `progress.rs`):** Minimal plain-text prompts in English using arrow-key + Enter selection via `console::Term` (with automatic numbered fallback for non-TTY stdin/stderr), ASCII spinner during analysis, ASCII progress bar (`indicatif`) driven by `Observation` callbacks, and `ctrlc` cancellation cleaning temporary `work_dir` / incomplete `.zip` state.
+- **Single & Playlist execution (`runner.rs`):** Reuses `analyze_with_cache_data` + `run_single_with_cache` to avoid duplicate YouTube/site extractions, and `run_playlist_entry` + `ZipOutput` (`.zip` or sanitized folder) for playlists.
+- **Self-managed engine (`engine_resolve.rs`, `engine_manager.rs`):**
+  - Resolves `--engine-dir` → CLI-owned `<cli_data_dir>/engine` → read-only Zownload Desktop `<app_local_data_dir>/com.zownload.app/engine` (always keeping `yt-dlp-cache` and download staging isolated inside `<cli_data_dir>`).
+  - When absent, automatically downloads official `yt-dlp` (`SHA2-256SUMS` verified) and repo-published `zownload-engine-<platform>.zip` (`FFmpeg` + `QuickJS`, plus `ffprobe` on macOS, `SHA256SUMS` verified), falling back from `/releases/latest` to `/releases?per_page=20` so desktop `app-v*` releases do not shadow `cli-v*` engine packs.
+
 ---
 
 ## 4. Platform Summary
@@ -119,7 +141,8 @@ This document is designed for human contributors and AI coding assistants. Pass 
 | **Windows x64** | NSIS `.exe` + WiX `.msi` | Bundled `yt-dlp`, `ffmpeg`, `qjs` | Signed in-app (`latest.json` + Minisign) | Active (`Foundation CI`, `Desktop x64 release`) |
 | **Linux x64** | `.AppImage` + `.deb` | Bundled `yt-dlp_linux.zip`, `ffmpeg`, `qjs` | AppImage: in-app Minisign; `.deb`: download link | Active (`Foundation CI`, `Desktop x64 release`) |
 | **Android** | `arm64-v8a` `.apk` (API 29+) | Embedded CPython + `yt-dlp` + `ffmpeg` + `qjs` | In-Settings GitHub APK link (same keystore) | Active (`Foundation CI`, `Android release`) |
-| **macOS** | `.dmg` / `.app` overlays exist (`tauri.macos-*.conf.json`) | `scripts/macos-release/build-macos-engine.sh` | Config/updater partially deferred | **Checks disabled by default (manual trigger only)** |
+| **CLI (Win / Linux / macOS)** | `zownload-cli-*.{zip,tar.gz}`, Homebrew (`zahidzta/zownload/zownload`), npm (`@zahidzta/zownload`), WinGet (`zahidzta.ZownloadCLI`) | Read-only desktop reuse or self-managed SHA-256 verified downloads | `zownload engine update` (`yt-dlp`) | Active (`CLI release packages`) |
+| **macOS (Desktop GUI)** | `.dmg` / `.app` overlays exist (`tauri.macos-*.conf.json`) | `scripts/macos-release/build-macos-engine.sh` | Config/updater partially deferred | **Desktop checks disabled by default (manual trigger only)** |
 
 ---
 
@@ -131,6 +154,13 @@ This document is designed for human contributors and AI coding assistants. Pass 
 1. **`linux`** (`ubuntu-24.04`): builds/verifies Linux engines (`build-linux-engine.sh --verify`), runs `npm run check:contracts`, `npm run build`, `npm run test:ui`, `cargo fmt --check`, and `cargo test`.
 2. **`foundation`** (`windows-2025`): runs `scripts/verify-foundation.ps1` (`npm run build`, `npm run check:contracts`, `cargo test`).
 3. **`android`** (`ubuntu-24.04`): checks pinned Corretto 21 + Android SDK 36 / NDK `30.0.16248370`, stages Android engine verification, runs `cargo test --lib` (`aarch64-linux-android` compile/host checks), and `unittest`.
+
+### CLI Release CI ([.github/workflows/cli-release.yml](.github/workflows/cli-release.yml))
+
+Triggers on `pull_request` touching `crates/**`, `packaging/**`, `scripts/cli-release/**`, or `cli-release.yml`, on `cli-v*` tags, and via `workflow_dispatch`:
+- Runs `cargo test --manifest-path crates/Cargo.toml` and `node scripts/cli-release/test-packaging.mjs` on Ubuntu and Windows.
+- Builds release `zownload` binaries for `windows-x64`, `linux-x64`, `macos-x64`, and `macos-arm64`.
+- On `cli-v*` tags (or `workflow_dispatch` with `build_engine_packs: true`), builds `zownload-engine-<platform>.zip` (setting `ZOWNLOAD_ALLOW_REBUILT_QUICKJS_HASH=1` for macOS CLI packs so verified source rebuilds pass without affecting desktop `macos-release.yml`), renders Homebrew/WinGet/npm manifests via [scripts/cli-release/render-manifests.mjs](scripts/cli-release/render-manifests.mjs), and creates/updates the draft GitHub Release.
 
 ### macOS Checks Are Disabled for Automatic Triggers — How to Activate Manually
 
@@ -193,15 +223,20 @@ python -m unittest tests/python/test_engine_runner.py
 
 # 5. Rust formatting check & backend tests (Windows/Linux without bundling resources)
 cargo fmt --check --manifest-path src-tauri/Cargo.toml
+cargo fmt --all --check --manifest-path crates/Cargo.toml
+cargo test --manifest-path crates/Cargo.toml
 TAURI_CONFIG='{"bundle":{"resources":null}}' cargo test --manifest-path src-tauri/Cargo.toml --lib
 TAURI_CONFIG='{"bundle":{"resources":null}}' cargo test --manifest-path src-tauri/Cargo.toml --test contract_parity --test analysis_cli --test playlist_cli
+
+# 6. CLI packaging manifest & launcher tests
+node scripts/cli-release/test-packaging.mjs
 ```
 
 *(On Windows without bundled engine resources staged in `src-tauri/resources/`, set `$env:TAURI_CONFIG='{"bundle":{"resources":null}}'` when running Cargo tests, matching [Foundation CI](.github/workflows/ci.yml).)*
 
 ### Common Modification Checklists
 
-- **Changing an IPC command or payload shape:** Update both [shared/contract.ts](shared/contract.ts) and [src-tauri/src/contract.rs](src-tauri/src/contract.rs), update [src/transport/simulator.ts](src/transport/simulator.ts) and [tests/contract-fixtures.json](tests/contract-fixtures.json) if required, and run `npm run check:contracts` + `cargo test --test contract_parity`.
+- **Changing an IPC command or payload shape:** Update both [shared/contract.ts](shared/contract.ts) and [crates/zownload-core/src/contract.rs](crates/zownload-core/src/contract.rs), update [src/transport/simulator.ts](src/transport/simulator.ts) and [tests/contract-fixtures.json](tests/contract-fixtures.json) if required, and run `npm run check:contracts` + `cargo test --test contract_parity`.
 - **Adding UI text or error codes:** Add entries to both [shared/i18n/en.ts](shared/i18n/en.ts) and [shared/i18n/es.ts](shared/i18n/es.ts) (enforced by TypeScript's `CatalogShape<typeof en>`).
-- **Modifying `yt-dlp` extraction, progress parsing, or site fallbacks:** Update both desktop Rust (`analysis.rs` / `single.rs` / `site_fallbacks.rs`) and Android Python (`engine_runner.py`), plus unit tests in both languages.
-- **Always run `cargo fmt --manifest-path src-tauri/Cargo.toml`** before pushing; `Foundation CI` fails the `linux` job on any `rustfmt` diff.
+- **Modifying `yt-dlp` extraction, progress parsing, or site fallbacks:** Update both shared Rust (`crates/zownload-core/src/engine/{analysis,single,site_fallbacks}.rs`) and Android Python (`engine_runner.py`), plus unit tests in both languages.
+- **Always run `cargo fmt` on both `src-tauri/Cargo.toml` and `crates/Cargo.toml`** before pushing; `Foundation CI` fails the `linux` job on any `rustfmt` diff.

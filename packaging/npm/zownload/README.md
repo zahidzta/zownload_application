@@ -1,11 +1,11 @@
-# zownload-cli
+# @zahidzta/zownload
 
 Minimal command-line video and audio downloader powered by Zownload.
 
 ## Install
 
 ```sh
-npm install -g zownload-cli
+npm install -g @zahidzta/zownload
 ```
 
 ## Usage

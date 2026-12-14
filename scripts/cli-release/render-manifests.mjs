@@ -16,7 +16,7 @@ const REQUIRED_ARCHIVES = {
 
 const NPM_PLATFORM_PACKAGES = [
   {
-    name: "@zownload/cli-win32-x64",
+    name: "@zahidzta/zownload-win32-x64",
     os: ["win32"],
     cpu: ["x64"],
     srcSubdir: "windows-x64",
@@ -24,7 +24,7 @@ const NPM_PLATFORM_PACKAGES = [
     executable: false,
   },
   {
-    name: "@zownload/cli-darwin-arm64",
+    name: "@zahidzta/zownload-darwin-arm64",
     os: ["darwin"],
     cpu: ["arm64"],
     srcSubdir: "macos-arm64",
@@ -32,7 +32,7 @@ const NPM_PLATFORM_PACKAGES = [
     executable: true,
   },
   {
-    name: "@zownload/cli-darwin-x64",
+    name: "@zahidzta/zownload-darwin-x64",
     os: ["darwin"],
     cpu: ["x64"],
     srcSubdir: "macos-x64",
@@ -40,7 +40,7 @@ const NPM_PLATFORM_PACKAGES = [
     executable: true,
   },
   {
-    name: "@zownload/cli-linux-x64",
+    name: "@zahidzta/zownload-linux-x64",
     os: ["linux"],
     cpu: ["x64"],
     srcSubdir: "linux-x64",
@@ -154,7 +154,7 @@ export function stageNpmPackages({ version, binsDir, outDir, repo, root = REPO_R
   );
 
   wrapperPkg.version = version;
-  wrapperPkg.repository = { type: "git", url: `https://github.com/${repo}.git` };
+  wrapperPkg.repository = { type: "git", url: `git+https://github.com/${repo}.git` };
   wrapperPkg.homepage = `https://github.com/${repo}`;
   wrapperPkg.bugs = { url: `https://github.com/${repo}/issues` };
   wrapperPkg.optionalDependencies = {};
@@ -180,7 +180,7 @@ export function stageNpmPackages({ version, binsDir, outDir, repo, root = REPO_R
     const pkgManifest = {
       name: target.name,
       version,
-      description: `Prebuilt ${target.srcSubdir} binary for zownload-cli`,
+      description: `Prebuilt ${target.srcSubdir} binary for zownload`,
       license: "GPL-3.0-or-later",
       os: target.os,
       cpu: target.cpu,
@@ -195,7 +195,7 @@ export function stageNpmPackages({ version, binsDir, outDir, repo, root = REPO_R
     );
   }
 
-  const wrapperOut = path.join(npmOut, "zownload-cli");
+  const wrapperOut = path.join(npmOut, "zownload");
   fs.mkdirSync(path.join(wrapperOut, "bin"), { recursive: true });
   fs.writeFileSync(
     path.join(wrapperOut, "package.json"),

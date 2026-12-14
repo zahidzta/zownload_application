@@ -17,7 +17,7 @@
 4. It also generates ready-to-publish manifests in the `cli-package-manifests` workflow artifact:
    - `homebrew/Formula/zownload.rb`
    - `winget/manifests/z/zahidzta/ZownloadCLI/<version>/*.yaml`
-   - `npm/` (`zownload-cli` + `@zownload/cli-*` platform packages)
+   - `npm/` (`@zahidzta/zownload` + `@zahidzta/zownload-*` platform packages)
 5. Review and publish the draft GitHub Release created by the workflow before submitting/publishing to package managers.
 
 ## Publishing to Package Managers
@@ -30,8 +30,8 @@
   ```
 - **npm:** Publish the four platform packages first, then the wrapper package (`npm publish --access public` inside each directory under `npm/`):
   ```sh
-  for pkg in @zownload/cli-win32-x64 @zownload/cli-darwin-arm64 @zownload/cli-darwin-x64 @zownload/cli-linux-x64 zownload-cli; do
+  for pkg in @zahidzta/zownload-win32-x64 @zahidzta/zownload-darwin-arm64 @zahidzta/zownload-darwin-x64 @zahidzta/zownload-linux-x64 zownload; do
     npm publish "./npm/$pkg" --access public
   done
   ```
-  Users install with `npm install -g zownload-cli` (or run `npx zownload-cli`).
+  Users install with `npm install -g @zahidzta/zownload` (or run `npx @zahidzta/zownload`).
