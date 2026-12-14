@@ -78,7 +78,7 @@ zownload engine install
 zownload engine update
 ```
 
-On first run, `zownload` reuses an installed Zownload Desktop engine read-only when available, or automatically downloads and SHA-256 verifies its own local `yt-dlp`, `FFmpeg`, and `QuickJS` binaries.
+> **First run:** The first time you run `zownload`, it automatically downloads and SHA-256 verifies the required local engine components (`yt-dlp`, `ffmpeg`, and `QuickJS`) once if they are not already present (reusing an installed Zownload Desktop engine read-only when available). Subsequent runs start immediately; you can also check, install, or update them manually anytime with `zownload engine status|install|update`.
 
 ### Windows x64 (Windows 10 1803+ / Windows 11)
 

@@ -91,6 +91,9 @@ test("renderAll generates Homebrew, WinGet, and all five npm packages cleanly", 
     assert.equal(wrapperPkg.name, "@zahidzta/zownload");
     assert.equal(wrapperPkg.version, "1.2.3");
     assert.equal(wrapperPkg.optionalDependencies["@zahidzta/zownload-win32-x64"], "1.2.3");
+    assert.equal(wrapperPkg.scripts?.postinstall, "node bin/postinstall.js");
+    assert.ok(wrapperPkg.files.includes("bin/postinstall.js"));
+    assert.ok(fs.existsSync(path.join(result.npm, "zownload/bin/postinstall.js")));
     assert.ok(fs.existsSync(path.join(result.npm, "zownload/LICENSE")));
     assert.ok(fs.existsSync(path.join(result.npm, "@zahidzta/zownload-win32-x64/bin/zownload.exe")));
     assert.ok(fs.existsSync(path.join(result.npm, "@zahidzta/zownload-darwin-arm64/bin/zownload")));
@@ -111,4 +114,12 @@ test("npm wrapper bin/zownload.js forwards arguments and exit code", () => {
   });
   assert.equal(run.status, 0);
   assert.match(run.stdout, /zownload 1\.1\.0/);
+});
+
+test("npm wrapper bin/postinstall.js exits cleanly with code 0", () => {
+  const postinstall = path.join(REPO_ROOT, "packaging/npm/zownload/bin/postinstall.js");
+  const run = spawnSync(process.execPath, [postinstall], {
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 0);
 });

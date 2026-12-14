@@ -1,13 +1,17 @@
 {
   "name": "@zahidzta/zownload",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Minimal CLI for downloading video and audio",
   "license": "GPL-3.0-or-later",
   "bin": {
     "zownload": "bin/zownload.js"
   },
+  "scripts": {
+    "postinstall": "node bin/postinstall.js"
+  },
   "files": [
     "bin/zownload.js",
+    "bin/postinstall.js",
     "LICENSE",
     "README.md"
   ],

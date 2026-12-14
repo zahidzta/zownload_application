@@ -204,8 +204,11 @@ export function stageNpmPackages({ version, binsDir, outDir, repo, root = REPO_R
   );
   const binScriptOut = path.join(wrapperOut, "bin/zownload.js");
   fs.copyFileSync(path.join(wrapperSrc, "bin/zownload.js"), binScriptOut);
+  const postinstallOut = path.join(wrapperOut, "bin/postinstall.js");
+  fs.copyFileSync(path.join(wrapperSrc, "bin/postinstall.js"), postinstallOut);
   if (process.platform !== "win32") {
     fs.chmodSync(binScriptOut, 0o755);
+    fs.chmodSync(postinstallOut, 0o755);
   }
   fs.copyFileSync(path.join(wrapperSrc, "README.md"), path.join(wrapperOut, "README.md"));
   fs.copyFileSync(licensePath, path.join(wrapperOut, "LICENSE"));

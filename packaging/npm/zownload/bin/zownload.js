@@ -5,6 +5,7 @@
 "use strict";
 
 const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
 const path = require("node:path");
 
 const TARGETS = {
@@ -39,7 +40,23 @@ function resolveBinary() {
   }
 }
 
+function ensureExecutable(binaryPath) {
+  if (process.platform === "win32") {
+    return;
+  }
+  try {
+    fs.accessSync(binaryPath, fs.constants.X_OK);
+  } catch {
+    try {
+      fs.chmodSync(binaryPath, 0o755);
+    } catch {
+      // Ignore chmod errors so spawnSync reports the underlying failure.
+    }
+  }
+}
+
 const binaryPath = resolveBinary();
+ensureExecutable(binaryPath);
 const result = spawnSync(binaryPath, process.argv.slice(2), {
   stdio: "inherit",
 });
