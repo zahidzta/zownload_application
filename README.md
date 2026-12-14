@@ -90,6 +90,7 @@ Download one installer from [GitHub Releases](https://github.com/zahidzta/zownlo
 Notes and warnings:
 
 - **Windows SmartScreen:** Release installers are unsigned. If Microsoft Defender SmartScreen warns, choose **More info** → **Run anyway** if you verified the download comes from the official GitHub Releases page.
+- **Windows 11 Smart App Control:** Because Zownload does not currently have a code-signing certificate, Windows 11's **Smart App Control** may block the installer or `zownload.exe` (CLI). To allow it, disable Smart App Control in **Windows Security → App & browser control → Smart App Control settings → Off**.
 - **WebView2 Runtime:** If Microsoft Edge WebView2 Runtime is not already installed on your PC, the installer uses Microsoft's bootstrapper to fetch it, so an Internet connection is required during that step.
 - **App updates:** Both `.exe` and `.msi` builds check GitHub Releases and verify updates via Zownload's signed in-app updater (`latest.json` + Minisign `.sig`).
 
