@@ -11,14 +11,14 @@ const I18N = {
     'skip': 'Saltar al contenido',
     'lang.switch': 'Cambiar a inglés',
     'title': 'zownload · Descarga MP3 y MP4 desde casi cualquier web',
-    'meta.desc': 'Descarga MP3 y MP4 desde Spotify, YouTube, SoundCloud y cientos de sitios, con letras sincronizadas incrustadas. Gratis, de código abierto, sin cuentas. Windows, Linux, Android y CLI.',
+    'meta.desc': 'Descarga MP3 y MP4 desde Spotify, YouTube y cientos de sitios, con letras sincronizadas incrustadas. Gratis, de código abierto, sin cuentas. Windows, Linux, Android y CLI.',
     'nav.features': 'Características',
     'nav.how': 'Cómo funciona',
     'nav.downloads': 'Descargas',
     'hero.eyebrow': 'Descargador de MP3 y MP4',
     'hero.h1a': 'Pega un enlace.',
     'hero.h1b': '<strong>Zownload</strong> hace el resto.',
-    'hero.sub': 'MP3 o MP4 desde Spotify, YouTube, SoundCloud y cientos de sitios. Una sola URL descarga playlists completas con metadatos, carátulas y letras sincronizadas incrustadas. Gratis, de código abierto, sin cuentas.',
+    'hero.sub': 'MP3 o MP4 desde Spotify, YouTube y cientos de sitios. Una sola URL descarga playlists completas con metadatos, carátulas y letras sincronizadas incrustadas. Gratis, de código abierto, sin cuentas.',
     'hero.cta': 'Descargar Zownload',
     'hero.code': 'Ver el código',
     'hero.platformsLabel': 'Plataformas compatibles',
@@ -65,7 +65,7 @@ const I18N = {
     'features.f7.t': 'Inglés y español',
     'features.f7.d': 'Toda la interfaz en tu idioma.',
     'features.f8.t': 'Letras sincronizadas',
-    'features.f8.d': 'Descarga e incrusta automáticamente letras sincronizadas dentro de cada MP3 de Spotify, YouTube, YouTube Music y SoundCloud.',
+    'features.f8.d': 'Descarga e incrusta automáticamente letras sincronizadas dentro de cada MP3 de Spotify y YouTube Music.',
     'steps.eyebrow': 'Cómo funciona',
     'steps.title': 'Tres pasos',
     'steps.s1.t': 'Pega la URL',
@@ -128,14 +128,14 @@ const I18N = {
     'skip': 'Skip to content',
     'lang.switch': 'Switch to Spanish',
     'title': 'zownload · Download MP3 and MP4 from almost any site',
-    'meta.desc': 'Download MP3 and MP4 from Spotify, YouTube, SoundCloud, and hundreds of sites, with embedded synced lyrics. Free, open source, no accounts. Windows, Linux, Android and CLI.',
+    'meta.desc': 'Download MP3 and MP4 from Spotify, YouTube and hundreds of sites, with embedded synced lyrics. Free, open source, no accounts. Windows, Linux, Android and CLI.',
     'nav.features': 'Features',
     'nav.how': 'How it works',
     'nav.downloads': 'Downloads',
     'hero.eyebrow': 'MP3 & MP4 downloader',
     'hero.h1a': 'Paste a link.',
     'hero.h1b': '<strong>Zownload</strong> does the rest.',
-    'hero.sub': 'MP3 or MP4 from Spotify, YouTube, SoundCloud, and hundreds of sites. One URL downloads whole playlists with metadata, artwork, and embedded synced lyrics. Free, open source, no accounts.',
+    'hero.sub': 'MP3 or MP4 from Spotify, YouTube and hundreds of sites. One URL downloads whole playlists with metadata, artwork, and embedded synced lyrics. Free, open source, no accounts.',
     'hero.cta': 'Download Zownload',
     'hero.code': 'View the code',
     'hero.platformsLabel': 'Supported platforms',
@@ -182,7 +182,7 @@ const I18N = {
     'features.f7.t': 'English and Spanish',
     'features.f7.d': 'The whole interface in your language.',
     'features.f8.t': 'Synced lyrics',
-    'features.f8.d': 'Automatically downloads and embeds synced lyrics inside every MP3 from Spotify, YouTube, YouTube Music, and SoundCloud.',
+    'features.f8.d': 'Automatically downloads and embeds synced lyrics inside every MP3 from Spotify and YouTube Music',
     'steps.eyebrow': 'How it works',
     'steps.title': 'Three steps',
     'steps.s1.t': 'Paste the URL',
@@ -480,7 +480,6 @@ function detectSiteLabel(rawUrl) {
     const host = new URL(rawUrl).hostname.replace(/^www\./i, '').toLowerCase()
     if (host === 'youtu.be' || host.endsWith('youtube.com')) return 'YouTube'
     if (host === 'spotify.link' || host === 'spoti.fi' || host.endsWith('spotify.com')) return 'Spotify'
-    if (host.includes('soundcloud.com')) return 'SoundCloud'
     if (host.includes('vimeo.com')) return 'Vimeo'
     if (host.includes('twitch.tv')) return 'Twitch'
     if (host.includes('tiktok.com')) return 'TikTok'
