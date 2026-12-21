@@ -78,6 +78,7 @@ export type AnalyzeResult =
         quality: { type: "max" | "min" };
         estimatedBytes: number;
       }>; // optional engine-backed estimates; a missing match means unknown
+      audioOnly?: boolean;
     };
 
 // ───────────────────────── Queue ─────────────────────────

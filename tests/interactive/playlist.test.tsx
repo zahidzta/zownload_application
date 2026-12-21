@@ -128,3 +128,46 @@ test('playlist quality selector renders approximate size for max and min options
   expect(mp4Quality.options[0].textContent).toBe('Max quality · ~1.5 GB')
   expect(mp4Quality.options[1].textContent).toBe('Min quality · ~250.0 MB')
 })
+
+test('audio-only playlist switches MP4 selection to MP3 and enqueues MP3', async () => {
+  const user = userEvent.setup()
+  const original = await createSimulatorTransport().call('analyze_url', { url: analysisUrls.playlist })
+  if (original.kind !== 'playlist') throw new Error('Expected playlist result')
+  const audioOnlyPlaylist: AnalyzeResult = {
+    ...original,
+    site: 'Spotify',
+    audioOnly: true,
+    estimates: [
+      { format: 'mp3', quality: { type: 'max' }, estimatedBytes: 80_000_000 },
+      { format: 'mp3', quality: { type: 'min' }, estimatedBytes: 32_000_000 },
+    ],
+  }
+  let enqueuedRequest: unknown = null
+  const simulator = createSimulatorTransport()
+  const call = simulator.call.bind(simulator)
+  const transport: AppTransport = {
+    ...simulator,
+    call: ((command, args) => {
+      if (command === 'analyze_url') return Promise.resolve(audioOnlyPlaylist)
+      if (command === 'enqueue_download') {
+        enqueuedRequest = (args as { request: unknown }).request
+        return Promise.resolve('queue-spotify-1')
+      }
+      return call(command, args)
+    }) as AppTransport['call'],
+  }
+  const flowStore = createDownloadFlowStore(transport)
+  render(<TestApp flowStore={flowStore} />)
+
+  await user.click(screen.getByRole('radio', { name: 'MP4 (Video)' }))
+  await analyzePlaylist(user)
+
+  expect(flowStore.getState().format).toBe('mp3')
+  expect(screen.getByText('MP3', { selector: 'strong' })).toBeTruthy()
+  const quality = screen.getByRole('combobox', { name: 'Quality' }) as HTMLSelectElement
+  expect(quality.options[0].textContent).toBe('Max quality · ~80.0 MB')
+  expect(quality.options[1].textContent).toBe('Min quality · ~32.0 MB')
+
+  await user.click(screen.getByRole('button', { name: 'Download' }))
+  expect(enqueuedRequest).toMatchObject({ format: 'mp3', isPlaylist: true })
+})

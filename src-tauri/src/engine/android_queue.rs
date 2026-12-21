@@ -1537,6 +1537,7 @@ mod tests {
                     item_count: 2,
                     item_titles: vec!["Song".into(), "Song".into()],
                     estimates: None,
+                    audio_only: None,
                 },
                 entries: vec![
                     PlaylistEntry {

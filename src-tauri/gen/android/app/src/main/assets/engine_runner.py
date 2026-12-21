@@ -40,6 +40,42 @@ _INFO_CACHE: dict[str, tuple[float, str]] = {}
 _INFO_CACHE_TTL_SEC = 480.0
 _INFO_CACHE_MAX_ENTRIES = 8
 
+_SPOTIFY_ID_RE = re.compile(r"^[A-Za-z0-9]{15,32}$")
+_SPOTIFY_NEXT_DATA_RE = re.compile(
+    r'<script\s+id="__NEXT_DATA__"[^>]*>(.*?)</script>', re.DOTALL | re.IGNORECASE
+)
+_SPOTIFY_PATHFINDER_ENDPOINT = "https://api-partner.spotify.com/pathfinder/v2/query"
+_SPOTIFY_PLAYLIST_HASH = "7982b11e21535cd2594badc40030b745671b61a1fa66766e569d45e6364f3422"
+_SPOTIFY_ALBUM_HASH = "3ea563e1d68f486d8df30f69de9dcedae74c77e684b889ba7408c589d30f7f2e"
+_SPOTIFY_MAX_TRACKS = 2000
+_SPOTIFY_PAGE_SIZE = 100
+_SPOTIFY_TRIGGER_THRESHOLD = 95
+_SPOTIFY_MAX_EMBED_BYTES = 4 * 1024 * 1024
+_SPOTIFY_MAX_PATHFINDER_BYTES = 4 * 1024 * 1024
+_SPOTIFY_AUDIO_BITRATES = [320, 256, 192, 128]
+_SPOTIFY_UNWANTED_KEYWORDS = (
+    "live",
+    "remix",
+    "cover",
+    "karaoke",
+    "instrumental",
+    "slowed",
+    "reverb",
+    "nightcore",
+    "sped up",
+    "8d",
+    "bass boosted",
+    "acoustic",
+    "reaction",
+    "tutorial",
+    "shorts",
+)
+_SPOTIFY_VIDEO_KEYWORDS = ("official music video", "official video", "music video")
+_SPOTIFY_TRACK_CACHE_LOCK = threading.Lock()
+_SPOTIFY_TRACK_CACHE: dict[str, tuple[float, dict[str, object]]] = {}
+_SPOTIFY_TRACK_CACHE_TTL_SEC = 1800.0
+_SPOTIFY_TRACK_CACHE_MAX_ENTRIES = 2048
+
 
 def _remember_info(url: str, downloader: object, info: dict[str, object]) -> None:
     try:
@@ -617,6 +653,562 @@ def _apply_fallback_metadata(info: dict[str, object], target: dict[str, object])
             info[key] = value
 
 
+def _spotify_normalize_text(raw: object) -> str:
+    if not isinstance(raw, str):
+        return ""
+    return " ".join(raw.replace("\u00a0", " ").split())
+
+
+def _spotify_remember_track(track: dict[str, object]) -> None:
+    track_id = str(track.get("id") or "")
+    if not track_id:
+        return
+    now = time.monotonic()
+    with _SPOTIFY_TRACK_CACHE_LOCK:
+        expired = [k for k, (ts, _) in _SPOTIFY_TRACK_CACHE.items() if now - ts >= _SPOTIFY_TRACK_CACHE_TTL_SEC]
+        for key in expired:
+            _SPOTIFY_TRACK_CACHE.pop(key, None)
+        if len(_SPOTIFY_TRACK_CACHE) >= _SPOTIFY_TRACK_CACHE_MAX_ENTRIES and track_id not in _SPOTIFY_TRACK_CACHE:
+            oldest = min(_SPOTIFY_TRACK_CACHE.items(), key=lambda kv: kv[1][0])[0]
+            _SPOTIFY_TRACK_CACHE.pop(oldest, None)
+        _SPOTIFY_TRACK_CACHE[track_id] = (now, dict(track))
+
+
+def _spotify_lookup_track(track_id: str) -> dict[str, object] | None:
+    now = time.monotonic()
+    with _SPOTIFY_TRACK_CACHE_LOCK:
+        entry = _SPOTIFY_TRACK_CACHE.get(track_id)
+        if entry is None:
+            return None
+        ts, data = entry
+        if now - ts >= _SPOTIFY_TRACK_CACHE_TTL_SEC:
+            _SPOTIFY_TRACK_CACHE.pop(track_id, None)
+            return None
+        return dict(data)
+
+
+def _is_spotify_shortlink(url: str) -> bool:
+    return (
+        _host_matches(url, "spotify.link")
+        or _host_matches(url, "spoti.fi")
+        or _host_matches(url, "spotify.app.link")
+    )
+
+
+def _is_spotify_url(url: str) -> bool:
+    return (
+        _host_matches(url, "open.spotify.com")
+        or _host_matches(url, "play.spotify.com")
+        or _is_spotify_shortlink(url)
+    )
+
+
+def _spotify_check_cancel(cancel_path: str | None) -> None:
+    if cancel_path and os.path.exists(cancel_path):
+        raise RuntimeError("Zownload cancellation requested")
+
+
+def _parse_spotify_path(url: str) -> tuple[str, str]:
+    parsed = urllib.parse.urlparse(url)
+    segments = [seg for seg in parsed.path.split("/") if seg]
+    if segments and segments[0].lower().startswith("intl-"):
+        segments = segments[1:]
+    if segments and segments[0] == "embed":
+        segments = segments[1:]
+    if len(segments) >= 2 and segments[0] == "user":
+        segments = segments[2:]
+    if len(segments) >= 2 and segments[0] in ("track", "album", "playlist") and _SPOTIFY_ID_RE.match(segments[1]):
+        return segments[0], segments[1]
+    raise ValueError("Unsupported URL: only public Spotify tracks, albums, and playlists are supported")
+
+
+def _parse_spotify_target(url: str, cancel_path: str | None = None) -> tuple[str, str]:
+    if _is_spotify_shortlink(url):
+        _spotify_check_cancel(cancel_path)
+        req = urllib.request.Request(url, headers={"User-Agent": _CHROME_UA})
+        with urllib.request.urlopen(req, timeout=15) as response:
+            final_url = response.geturl()
+        return _parse_spotify_path(final_url)
+    return _parse_spotify_path(url)
+
+
+def _spotify_canonical_track_url(track_id: str) -> str:
+    return f"https://open.spotify.com/track/{track_id}"
+
+
+def _spotify_extract_track_id(uri: object) -> str | None:
+    if not isinstance(uri, str) or not uri.startswith("spotify:track:"):
+        return None
+    track_id = uri[len("spotify:track:"):]
+    return track_id if _SPOTIFY_ID_RE.match(track_id) else None
+
+
+def _spotify_pick_from_sources(items: object, width_key: str) -> str | None:
+    if not isinstance(items, list):
+        return None
+    best_width = -1
+    best_url: str | None = None
+    fallback: str | None = None
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url")
+        if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+            continue
+        if fallback is None:
+            fallback = url
+        raw_width = item.get(width_key)
+        width = int(raw_width) if isinstance(raw_width, (int, float)) and not isinstance(raw_width, bool) else 0
+        if width > 0:
+            if width == 640 and best_width != 640:
+                best_width = width
+                best_url = url
+            elif best_width != 640 and width > best_width:
+                best_width = width
+                best_url = url
+    return best_url or fallback
+
+
+def _spotify_pick_image(entity: dict[str, object]) -> str | None:
+    visual = entity.get("visualIdentity")
+    if isinstance(visual, dict):
+        img = _spotify_pick_from_sources(visual.get("image"), "maxWidth")
+        if img:
+            return img
+    cover = entity.get("coverArt")
+    if isinstance(cover, dict):
+        img = _spotify_pick_from_sources(cover.get("sources"), "width")
+        if img:
+            return img
+    return None
+
+
+def _spotify_parse_embed_html(html: str) -> tuple[dict[str, object], str | None]:
+    match = _SPOTIFY_NEXT_DATA_RE.search(html)
+    if not match:
+        raise RuntimeError("Spotify embed page did not contain __NEXT_DATA__")
+    root = json.loads(match.group(1))
+    state = root.get("props", {}).get("pageProps", {}).get("state", {})
+    entity = state.get("data", {}).get("entity")
+    if not isinstance(entity, dict):
+        raise RuntimeError("Spotify item not found")
+    token = state.get("settings", {}).get("session", {}).get("accessToken")
+    token_str = token if isinstance(token, str) and token else None
+    return entity, token_str
+
+
+def _fetch_spotify_embed(kind: str, spotify_id: str, cancel_path: str | None = None) -> tuple[dict[str, object], str | None]:
+    _spotify_check_cancel(cancel_path)
+    embed_url = f"https://open.spotify.com/embed/{kind}/{spotify_id}"
+    req = urllib.request.Request(embed_url, headers={"User-Agent": _CHROME_UA})
+    with urllib.request.urlopen(req, timeout=15) as response:
+        raw = response.read(_SPOTIFY_MAX_EMBED_BYTES)
+    return _spotify_parse_embed_html(raw.decode("utf-8", errors="replace"))
+
+
+def _spotify_parse_track_entity(track_id: str, entity: dict[str, object]) -> dict[str, object]:
+    title = _spotify_normalize_text(entity.get("title")) or _spotify_normalize_text(entity.get("name"))
+    if not title:
+        raise RuntimeError("Spotify track has no title")
+    artists_raw = entity.get("artists")
+    artist = ""
+    if isinstance(artists_raw, list):
+        names = [_spotify_normalize_text(a.get("name")) for a in artists_raw if isinstance(a, dict)]
+        artist = ", ".join(n for n in names if n)
+    if not artist:
+        artist = _spotify_normalize_text(entity.get("subtitle"))
+    raw_dur = entity.get("duration")
+    dur_ms = int(raw_dur) if isinstance(raw_dur, (int, float)) and not isinstance(raw_dur, bool) else 0
+    return {
+        "id": track_id,
+        "title": title,
+        "artist": artist,
+        "album": None,
+        "durationSec": max(0, (dur_ms + 500) // 1000),
+        "thumbnail": _spotify_pick_image(entity),
+    }
+
+
+def _spotify_parse_embed_track_list(
+    entity: dict[str, object],
+    album_name: str | None,
+    default_thumbnail: str | None,
+) -> list[dict[str, object]]:
+    track_list = entity.get("trackList")
+    if not isinstance(track_list, list):
+        return []
+    tracks: list[dict[str, object]] = []
+    for item in track_list:
+        if not isinstance(item, dict):
+            continue
+        track_id = _spotify_extract_track_id(item.get("uri"))
+        if not track_id:
+            continue
+        title = _spotify_normalize_text(item.get("title")) or _spotify_normalize_text(item.get("name"))
+        if not title:
+            continue
+        artist = _spotify_normalize_text(item.get("subtitle"))
+        raw_dur = item.get("duration")
+        dur_ms = int(raw_dur) if isinstance(raw_dur, (int, float)) and not isinstance(raw_dur, bool) else 0
+        tracks.append({
+            "id": track_id,
+            "title": title,
+            "artist": artist,
+            "album": album_name,
+            "durationSec": max(0, (dur_ms + 500) // 1000),
+            "thumbnail": default_thumbnail,
+        })
+    return tracks
+
+
+def _spotify_post_pathfinder(
+    token: str,
+    operation: str,
+    sha256_hash: str,
+    variables: dict[str, object],
+) -> dict[str, object] | None:
+    payload = json.dumps({
+        "variables": variables,
+        "operationName": operation,
+        "extensions": {
+            "persistedQuery": {
+                "version": 1,
+                "sha256Hash": sha256_hash,
+            }
+        },
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        _SPOTIFY_PATHFINDER_ENDPOINT,
+        data=payload,
+        headers={
+            "User-Agent": _CHROME_UA,
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "App-Platform": "WebPlayer",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as response:
+            raw = response.read(_SPOTIFY_MAX_PATHFINDER_BYTES)
+        parsed = json.loads(raw.decode("utf-8", errors="replace"))
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+
+
+def _spotify_parse_pathfinder_playlist_page(
+    body: dict[str, object],
+) -> tuple[int | None, int, list[dict[str, object]]] | None:
+    content = body.get("data", {}).get("playlistV2", {}).get("content")  # type: ignore[union-attr]
+    if not isinstance(content, dict):
+        return None
+    items = content.get("items")
+    if not isinstance(items, list):
+        return None
+    raw_total = content.get("totalCount")
+    total = int(raw_total) if isinstance(raw_total, (int, float)) and not isinstance(raw_total, bool) else None
+    tracks: list[dict[str, object]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        item_v2 = item.get("itemV2")
+        data = item_v2.get("data") if isinstance(item_v2, dict) else None
+        if not isinstance(data, dict) or data.get("__typename") != "Track":
+            continue
+        track_id = _spotify_extract_track_id(data.get("uri"))
+        if not track_id:
+            continue
+        title = _spotify_normalize_text(data.get("name"))
+        if not title:
+            continue
+        artists_items = data.get("artists", {}).get("items") if isinstance(data.get("artists"), dict) else None
+        artist = ""
+        if isinstance(artists_items, list):
+            names = [
+                _spotify_normalize_text(a.get("profile", {}).get("name"))
+                for a in artists_items
+                if isinstance(a, dict) and isinstance(a.get("profile"), dict)
+            ]
+            artist = ", ".join(n for n in names if n)
+        dur_node = data.get("trackDuration")
+        raw_dur = dur_node.get("totalMilliseconds") if isinstance(dur_node, dict) else 0
+        dur_ms = int(raw_dur) if isinstance(raw_dur, (int, float)) and not isinstance(raw_dur, bool) else 0
+        album_node = data.get("albumOfTrack")
+        album_name = _spotify_normalize_text(album_node.get("name")) if isinstance(album_node, dict) else ""
+        cover_node = album_node.get("coverArt") if isinstance(album_node, dict) else None
+        thumbnail = _spotify_pick_from_sources(cover_node.get("sources"), "width") if isinstance(cover_node, dict) else None
+        tracks.append({
+            "id": track_id,
+            "title": title,
+            "artist": artist,
+            "album": album_name or None,
+            "durationSec": max(0, (dur_ms + 500) // 1000),
+            "thumbnail": thumbnail,
+        })
+    return total, len(items), tracks
+
+
+def _spotify_parse_pathfinder_album_page(
+    body: dict[str, object],
+    album_name: str | None,
+    album_thumbnail: str | None,
+) -> tuple[int | None, int, list[dict[str, object]]] | None:
+    tracks_node = body.get("data", {}).get("album", {}).get("tracks")  # type: ignore[union-attr]
+    if not isinstance(tracks_node, dict):
+        return None
+    items = tracks_node.get("items")
+    if not isinstance(items, list):
+        return None
+    raw_total = tracks_node.get("totalCount")
+    total = int(raw_total) if isinstance(raw_total, (int, float)) and not isinstance(raw_total, bool) else None
+    tracks: list[dict[str, object]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        track = item.get("track")
+        if not isinstance(track, dict):
+            continue
+        track_id = _spotify_extract_track_id(track.get("uri"))
+        if not track_id:
+            continue
+        title = _spotify_normalize_text(track.get("name"))
+        if not title:
+            continue
+        artists_items = track.get("artists", {}).get("items") if isinstance(track.get("artists"), dict) else None
+        artist = ""
+        if isinstance(artists_items, list):
+            names = [
+                _spotify_normalize_text(a.get("profile", {}).get("name"))
+                for a in artists_items
+                if isinstance(a, dict) and isinstance(a.get("profile"), dict)
+            ]
+            artist = ", ".join(n for n in names if n)
+        dur_node = track.get("duration")
+        raw_dur = dur_node.get("totalMilliseconds") if isinstance(dur_node, dict) else 0
+        dur_ms = int(raw_dur) if isinstance(raw_dur, (int, float)) and not isinstance(raw_dur, bool) else 0
+        tracks.append({
+            "id": track_id,
+            "title": title,
+            "artist": artist,
+            "album": album_name,
+            "durationSec": max(0, (dur_ms + 500) // 1000),
+            "thumbnail": album_thumbnail,
+        })
+    return total, len(items), tracks
+
+
+def _fetch_spotify_pathfinder_collection(
+    kind: str,
+    spotify_id: str,
+    token: str,
+    album_name: str | None,
+    album_thumbnail: str | None,
+    cancel_path: str | None = None,
+) -> list[dict[str, object]] | None:
+    if kind == "playlist":
+        operation, sha256_hash = "fetchPlaylistContents", _SPOTIFY_PLAYLIST_HASH
+    elif kind == "album":
+        operation, sha256_hash = "queryAlbumTracks", _SPOTIFY_ALBUM_HASH
+    else:
+        return None
+    uri = f"spotify:{kind}:{spotify_id}"
+    offset = 0
+    collected: list[dict[str, object]] = []
+    while len(collected) < _SPOTIFY_MAX_TRACKS:
+        _spotify_check_cancel(cancel_path)
+        body = _spotify_post_pathfinder(
+            token,
+            operation,
+            sha256_hash,
+            {"uri": uri, "offset": offset, "limit": _SPOTIFY_PAGE_SIZE},
+        )
+        if body is None:
+            return collected or None
+        parsed = (
+            _spotify_parse_pathfinder_playlist_page(body)
+            if kind == "playlist"
+            else _spotify_parse_pathfinder_album_page(body, album_name, album_thumbnail)
+        )
+        if parsed is None:
+            return collected or None
+        total, raw_count, page_tracks = parsed
+        if raw_count == 0:
+            break
+        remaining = _SPOTIFY_MAX_TRACKS - len(collected)
+        collected.extend(page_tracks[:remaining])
+        offset += raw_count
+        if total is not None:
+            if offset >= total:
+                break
+        elif raw_count < _SPOTIFY_PAGE_SIZE:
+            break
+    return collected or None
+
+
+def _analyze_spotify(url: str, cancel_path: str | None = None) -> dict[str, object]:
+    kind, spotify_id = _parse_spotify_target(url, cancel_path)
+    entity, token = _fetch_spotify_embed(kind, spotify_id, cancel_path)
+
+    if kind == "track":
+        track = _spotify_parse_track_entity(spotify_id, entity)
+        _spotify_remember_track(track)
+        dur = int(track["durationSec"])  # type: ignore[arg-type]
+        result: dict[str, object] = {
+            "url": url,
+            "title": track["title"],
+            "author": track["artist"],
+            "thumbnail": track["thumbnail"],
+            "site": "Spotify",
+            "kind": "single",
+            "durationSec": dur,
+            "videoHeights": [],
+            "audioOutputBitrates": list(_SPOTIFY_AUDIO_BITRATES),
+        }
+        if dur > 0:
+            result["estimates"] = [
+                {
+                    "format": "mp3",
+                    "quality": {"type": "audio", "bitrate": br},
+                    "estimatedBytes": br * 125 * dur,
+                }
+                for br in _SPOTIFY_AUDIO_BITRATES
+            ]
+        return result
+
+    title = _spotify_normalize_text(entity.get("title")) or _spotify_normalize_text(entity.get("name")) or "Spotify Playlist"
+    author = _spotify_normalize_text(entity.get("subtitle"))
+    thumbnail = _spotify_pick_image(entity)
+    album_name = title if kind == "album" else None
+    embed_tracks = _spotify_parse_embed_track_list(entity, album_name, thumbnail)
+    tracks = embed_tracks
+    if len(embed_tracks) >= _SPOTIFY_TRIGGER_THRESHOLD and token:
+        full_tracks = _fetch_spotify_pathfinder_collection(
+            kind, spotify_id, token, album_name, thumbnail, cancel_path
+        )
+        if full_tracks and len(full_tracks) > len(embed_tracks):
+            tracks = full_tracks
+    if not tracks:
+        raise RuntimeError("Spotify collection not found or empty")
+    for track in tracks:
+        _spotify_remember_track(track)
+    item_urls = [_spotify_canonical_track_url(str(track["id"])) for track in tracks]
+    item_titles = [
+        format_display_title(str(track.get("artist") or ""), str(track.get("title") or ""))
+        for track in tracks
+    ]
+    total_dur = sum(int(track.get("durationSec") or 0) for track in tracks)  # type: ignore[arg-type]
+    playlist_result: dict[str, object] = {
+        "url": url,
+        "title": title,
+        "author": author,
+        "thumbnail": thumbnail,
+        "site": "Spotify",
+        "kind": "playlist",
+        "audioOnly": True,
+        "itemCount": len(tracks),
+        "itemTitles": item_titles,
+        "itemUrls": item_urls,
+    }
+    if total_dur > 0:
+        playlist_result["estimates"] = [
+            {"format": "mp3", "quality": {"type": "max"}, "estimatedBytes": total_dur * 40_000},
+            {"format": "mp3", "quality": {"type": "min"}, "estimatedBytes": total_dur * 16_000},
+        ]
+    return playlist_result
+
+
+def _pick_best_youtube_match(track: dict[str, object], candidates: list[dict[str, object]]) -> str | None:
+    sp_title = _spotify_normalize_text(track.get("title")).lower()
+    raw_artist = str(track.get("artist") or "")
+    primary_artist = _spotify_normalize_text(raw_artist.split(",", 1)[0]).lower()
+    target_dur = float(int(track.get("durationSec") or 0))  # type: ignore[arg-type]
+    best_score: int | None = None
+    best_id: str | None = None
+
+    for cand in candidates:
+        if not isinstance(cand, dict):
+            continue
+        video_id = str(cand.get("id") or "").strip()
+        if not video_id:
+            continue
+        if cand.get("live_status") == "is_live" or cand.get("is_live") is True:
+            continue
+        cand_title = _spotify_normalize_text(cand.get("title")).lower()
+        cand_channel = _spotify_normalize_text(cand.get("channel") or cand.get("uploader")).lower()
+        score = 0
+
+        raw_dur = cand.get("duration")
+        if target_dur > 0.0 and isinstance(raw_dur, (int, float)) and not isinstance(raw_dur, bool) and math.isfinite(float(raw_dur)) and float(raw_dur) > 0.0:
+            diff = abs(float(raw_dur) - target_dur)
+            if diff <= 3.0:
+                score += 60
+            elif diff <= 8.0:
+                score += 45
+            elif diff <= 15.0:
+                score += 25
+            elif diff <= 30.0:
+                score += 5
+            else:
+                penalty = -min(60, int(round(diff - 30.0)))
+                if diff > 180.0:
+                    penalty -= 100
+                score += penalty
+
+        if cand_channel.endswith(" - topic"):
+            score += 40
+        if sp_title and sp_title in cand_title:
+            score += 25
+        if primary_artist and (primary_artist in cand_title or primary_artist in cand_channel):
+            score += 20
+        if "official audio" in cand_title or "audio" in cand_title:
+            score += 10
+        for keyword in _SPOTIFY_UNWANTED_KEYWORDS:
+            if keyword in cand_title and keyword not in sp_title:
+                score -= 35
+        if any(kw in cand_title for kw in _SPOTIFY_VIDEO_KEYWORDS):
+            score -= 8
+
+        if best_score is None or score > best_score:
+            best_score = score
+            best_id = video_id
+
+    return f"https://www.youtube.com/watch?v={best_id}" if best_id else None
+
+
+def _resolve_spotify_download(
+    request: dict[str, object],
+    url: str,
+    cancel_path: str | None = None,
+) -> tuple[str, dict[str, object]]:
+    import yt_dlp
+
+    kind, spotify_id = _parse_spotify_target(url, cancel_path)
+    if kind != "track":
+        raise ValueError("Invalid URL: Spotify URL is not a track")
+    track = _spotify_lookup_track(spotify_id)
+    if track is None:
+        entity, _ = _fetch_spotify_embed("track", spotify_id, cancel_path)
+        track = _spotify_parse_track_entity(spotify_id, entity)
+        _spotify_remember_track(track)
+    artist = str(track.get("artist") or "")
+    title = str(track.get("title") or "")
+    query = f"ytsearch5:{artist} - {title}" if artist else f"ytsearch5:{title}"
+    search_opts = engine_options(request)
+    search_opts["extract_flat"] = True
+    search_opts["socket_timeout"] = 15
+    search_opts["retries"] = 0
+    search_opts["extractor_retries"] = 0
+    with yt_dlp.YoutubeDL(search_opts) as downloader:
+        search_info = downloader.extract_info(query, download=False)
+    entries = search_info.get("entries") if isinstance(search_info, dict) else None
+    candidates = [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
+    youtube_url = _pick_best_youtube_match(track, candidates)
+    if not youtube_url:
+        raise RuntimeError("Spotify track audio source not found")
+    return youtube_url, track
+
+
 def _positive_float(value: object) -> float | None:
     if isinstance(value, bool):
         return None
@@ -748,9 +1340,12 @@ def compute_playlist_estimates(
 
 
 def analyze(request: dict[str, object], cancel_path: str) -> dict[str, object]:
+    url = str(request["url"])
+    if _is_spotify_url(url):
+        return _analyze_spotify(url, cancel_path)
+
     import yt_dlp
 
-    url = str(request["url"])
     is_youtube = _host_matches(url, "youtube.com") or _host_matches(url, "youtu.be")
     options = engine_options(request)
     options["extract_flat"] = "in_playlist"
@@ -1269,10 +1864,25 @@ def download(request: dict[str, object], progress_path: str, cancel_path: str) -
     options["postprocessor_hooks"] = [postprocessor_hook]
 
     url = str(request["url"])
-    cached_info = _take_cached_info(url)
+    sp_override: dict[str, object] | None = None
+    effective_url = url
     stop_event = threading.Event()
     watcher = watch_cancel(cancel_path, stop_event)
     try:
+        if _is_spotify_url(url):
+            effective_url, sp_override = _resolve_spotify_download(request, url, cancel_path)
+            sp_display = format_display_title(
+                str(sp_override.get("artist") or ""), str(sp_override.get("title") or "")
+            )
+            if sp_display:
+                append_progress(progress_path, {
+                    "status": "downloading",
+                    "percent": 0.0,
+                    "downloadedBytes": 0,
+                    "totalBytes": 0,
+                    "title": sp_display,
+                })
+        cached_info = None if sp_override is not None else _take_cached_info(url)
         info: object = None
         source_path: pathlib.Path | None = None
         if cached_info is not None:
@@ -1293,7 +1903,7 @@ def download(request: dict[str, object], progress_path: str, cancel_path: str) -
         if not isinstance(info, dict):
             try:
                 with yt_dlp.YoutubeDL(options) as downloader:
-                    info = downloader.extract_info(url, download=True)
+                    info = downloader.extract_info(effective_url, download=True)
                     if not isinstance(info, dict):
                         raise RuntimeError("yt-dlp completed without returning an output file")
                     source_path = _resolve_downloaded_path(downloader, info)
@@ -1303,7 +1913,7 @@ def download(request: dict[str, object], progress_path: str, cancel_path: str) -
                     "permission_denied",
                 ):
                     raise
-                target = _resolve_site_fallback(url, str(exc))
+                target = _resolve_site_fallback(effective_url, str(exc))
                 if target is None:
                     raise
                 retry_options = dict(options)
@@ -1317,6 +1927,20 @@ def download(request: dict[str, object], progress_path: str, cancel_path: str) -
                     source_path = _resolve_downloaded_path(downloader, info)
         if source_path is None or not source_path.is_file():
             raise RuntimeError("yt-dlp reported success but the output file is missing")
+
+        effective_album = album
+        if sp_override is not None:
+            info["title"] = str(sp_override.get("title") or info.get("title") or "")
+            sp_artist = str(sp_override.get("artist") or "")
+            if sp_artist:
+                info["artist"] = sp_artist
+                info["uploader"] = sp_artist
+            sp_thumb = sp_override.get("thumbnail")
+            if isinstance(sp_thumb, str) and sp_thumb:
+                info["thumbnail"] = sp_thumb
+                info["thumbnails"] = [{"url": sp_thumb}]
+            if not effective_album:
+                effective_album = str(sp_override.get("album") or "")
 
         clean_title = strip_media_extension(str(info.get("title") or ""))
         artist = clean_author(info)
@@ -1343,7 +1967,7 @@ def download(request: dict[str, object], progress_path: str, cancel_path: str) -
                     bitrate,
                     clean_title,
                     artist,
-                    album,
+                    effective_album,
                     cancel_path=cancel_path,
                 )
                 if source_path.is_file() and source_path.resolve() != ready_path.resolve():
@@ -1351,7 +1975,7 @@ def download(request: dict[str, object], progress_path: str, cancel_path: str) -
                 output = ready_path
             else:
                 output = source_path
-                tag_mp4_best_effort(output, clean_title, artist, album, cover_path)
+                tag_mp4_best_effort(output, clean_title, artist, effective_album, cover_path)
         finally:
             if cover_path is not None and cover_path.is_file():
                 cover_path.unlink()

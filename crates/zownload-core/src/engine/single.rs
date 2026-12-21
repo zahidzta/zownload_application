@@ -72,6 +72,7 @@ struct Source {
     id: String,
     title: String,
     artist: String,
+    album: Option<String>,
     extension: String,
     bitrate: Option<f64>,
     heights: Vec<u32>,
@@ -191,6 +192,8 @@ struct RawSource {
     #[serde(default, deserialize_with = "deserialize_opt_string")]
     title: Option<String>,
     #[serde(default, deserialize_with = "deserialize_opt_string")]
+    album: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
     artist: Option<String>,
     #[serde(default, deserialize_with = "deserialize_opt_string")]
     creator: Option<String>,
@@ -246,6 +249,7 @@ fn source_from_json_classified(bytes: &[u8], broken: &mut bool) -> Result<Source
         id: id.into(),
         title: title.into(),
         artist: artist.into(),
+        album: nonempty_str(&raw.album).map(str::to_owned),
         extension: nonempty_str(&raw.ext).unwrap_or("").into(),
         bitrate: raw.abr.or(raw.tbr),
         heights,
@@ -1518,6 +1522,27 @@ fn run_media_classified(
             }
         }
 
+        let spotify_override = if Url::parse(&request.url)
+            .is_ok_and(|parsed_url| super::spotify::is_spotify_url(&parsed_url))
+        {
+            let target =
+                super::spotify::resolve_spotify_download(paths, supervisor, &request.url, cancel)?;
+            let display_title = crate::format_display_title(Some(&target.artist), &target.title);
+            observe(Observation::Title(display_title));
+            Some(target)
+        } else {
+            None
+        };
+        let effective_request = match &spotify_override {
+            Some(target) => {
+                let mut cloned = request.clone();
+                cloned.url = target.youtube_url.clone();
+                cloned
+            }
+            None => request.clone(),
+        };
+        let mut spotify_cover: Option<PathBuf> = None;
+
         let (mut source, height, display_title) = if let Some((source, height)) = resolved {
             let display_title = crate::format_display_title(Some(&source.artist), &source.title);
             (source, height, display_title)
@@ -1533,11 +1558,11 @@ fn run_media_classified(
                 }) as Arc<dyn Fn(&[u8]) + Send + Sync>
             };
             let try_skip_js = !*cache_invalidated
-                && Url::parse(&request.url)
+                && Url::parse(&effective_request.url)
                     .is_ok_and(|parsed_url| super::analysis::is_youtube_url(&parsed_url));
             let args = download_args_with_options(
                 paths,
-                request,
+                &effective_request,
                 &disk.work_dir,
                 None,
                 None,
@@ -1571,7 +1596,7 @@ fn run_media_classified(
                 let _ = fs::remove_file(disk.work_dir.join("source.info.json"));
                 let full_args = download_args_with_options(
                     paths,
-                    request,
+                    &effective_request,
                     &disk.work_dir,
                     None,
                     None,
@@ -1595,15 +1620,17 @@ fn run_media_classified(
             let mut fallback_override: Option<super::site_fallbacks::FallbackTarget> = None;
             if !result.status.success() {
                 let fallback_target = if !cancel.load(Ordering::SeqCst) {
-                    Url::parse(&request.url).ok().and_then(|parsed_url| {
-                        super::site_fallbacks::resolve_fallback(&parsed_url, &result.stderr)
-                    })
+                    Url::parse(&effective_request.url)
+                        .ok()
+                        .and_then(|parsed_url| {
+                            super::site_fallbacks::resolve_fallback(&parsed_url, &result.stderr)
+                        })
                 } else {
                     None
                 };
                 if let Some(target) = fallback_target {
                     let _ = fs::remove_file(disk.work_dir.join("source.info.json"));
-                    let mut fallback_request = request.clone();
+                    let mut fallback_request = effective_request.clone();
                     fallback_request.url = target.url.clone();
                     let retry_args = download_args_with_options(
                         paths,
@@ -1646,6 +1673,15 @@ fn run_media_classified(
                     source.artist = author;
                 }
             }
+            if let Some(sp) = spotify_override {
+                source.title = sp.title;
+                source.artist = sp.artist;
+                source.album = sp.album;
+                spotify_cover = sp
+                    .thumbnail
+                    .as_deref()
+                    .and_then(|url| super::spotify::download_cover_image(url, &disk.work_dir));
+            }
             let height = match request.quality {
                 Quality::Video { height: requested } => source
                     .selected_height
@@ -1657,6 +1693,10 @@ fn run_media_classified(
             (source, height, display_title)
         };
         observe(Observation::PostProcessing);
+        let effective_album = playlist_title
+            .filter(|title| !title.is_empty())
+            .or(source.album.as_deref())
+            .unwrap_or("");
         let stage = match (request.format, &request.quality) {
             (Format::Mp3, quality) => {
                 let bitrate = match quality {
@@ -1674,28 +1714,22 @@ fn run_media_classified(
                     source.bitrate = Some(inspect_mp3_bitrate(paths, supervisor, &input, cancel)?);
                 }
                 let output = disk.work_dir.join("ready.mp3");
-                let cover = cover_file(&disk.work_dir);
+                let cover = spotify_cover.or_else(|| cover_file(&disk.work_dir));
                 let args = mp3_args(
                     &source,
                     &input,
                     cover.as_deref(),
                     &output,
                     bitrate,
-                    playlist_title.unwrap_or(""),
+                    effective_album,
                 );
                 let mut result = supervisor
                     .run(&paths.ffmpeg, &args, TIMEOUT, DIAGNOSTIC_LIMIT, cancel)
                     .map_err(run_error)?;
                 if !result.status.success() && cover.is_some() && !cancel.load(Ordering::SeqCst) {
                     let _ = fs::remove_file(&output);
-                    let retry_args = mp3_args(
-                        &source,
-                        &input,
-                        None,
-                        &output,
-                        bitrate,
-                        playlist_title.unwrap_or(""),
-                    );
+                    let retry_args =
+                        mp3_args(&source, &input, None, &output, bitrate, effective_album);
                     result = supervisor
                         .run(
                             &paths.ffmpeg,
@@ -1841,6 +1875,7 @@ mod tests {
             id: "item".into(),
             title: "a".into(),
             artist: "b".into(),
+            album: None,
             extension: "mp4".into(),
             bitrate: None,
             heights: vec![360, 720],
@@ -1959,6 +1994,7 @@ mod tests {
             id: "item".into(),
             title: "title".into(),
             artist: "artist".into(),
+            album: None,
             extension: "mp3".into(),
             bitrate: Some(128.0),
             heights: vec![],
@@ -2031,6 +2067,7 @@ mod tests {
             id: "one".into(),
             title: "Track".into(),
             artist: "Artist".into(),
+            album: None,
             extension: "wav".into(),
             bitrate: None,
             heights: vec![240, 720],
@@ -2442,6 +2479,7 @@ fn main() {
             id: "item".into(),
             title: "title".into(),
             artist: "artist".into(),
+            album: None,
             extension: "webm".into(),
             bitrate: None,
             heights: vec![],
@@ -2492,6 +2530,7 @@ fn main() {
             id: "tt".into(),
             title: "TikTok Title".into(),
             artist: "Creator".into(),
+            album: None,
             extension: "mp4".into(),
             bitrate: None,
             heights: vec![1024],

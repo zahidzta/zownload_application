@@ -204,10 +204,11 @@ export function createDownloadFlowStore(transport: AppTransport) {
         const result = await transport.call('analyze_url', { url })
         if (version !== analysisVersion) return
         const nextFormat =
-          result.kind === 'single' &&
           get().format === 'mp4' &&
-          result.videoHeights.length === 0 &&
-          result.audioOutputBitrates.length > 0
+          ((result.kind === 'single' &&
+            result.videoHeights.length === 0 &&
+            result.audioOutputBitrates.length > 0) ||
+            (result.kind === 'playlist' && result.audioOnly === true))
             ? 'mp3'
             : get().format
         set({

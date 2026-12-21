@@ -529,6 +529,189 @@ class EngineRunnerOpt10Tests(unittest.TestCase):
         self.assertEqual(seen_options[0].get("extractor_args"), {"youtube": {"player_skip": ["js"]}})
         self.assertNotIn("extractor_args", seen_options[1])
 
+    def test_spotify_url_parsing(self) -> None:
+        self.assertEqual(
+            engine_runner._parse_spotify_path("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT?si=abc"),
+            ("track", "4cOdK2wGLETKBW3PvgPWqT"),
+        )
+        self.assertEqual(
+            engine_runner._parse_spotify_path("https://open.spotify.com/intl-es/album/4aawyAB9vmqN3uQ7FjRGTy"),
+            ("album", "4aawyAB9vmqN3uQ7FjRGTy"),
+        )
+        self.assertEqual(
+            engine_runner._parse_spotify_path("https://open.spotify.com/embed/playlist/37i9dQZF1DX4o1oenSJRJd"),
+            ("playlist", "37i9dQZF1DX4o1oenSJRJd"),
+        )
+        with self.assertRaises(ValueError) as ctx:
+            engine_runner._parse_spotify_path("https://open.spotify.com/artist/0gxyHStUsqpMadRV0Di1Qt")
+        self.assertEqual(engine_runner.error_code(ctx.exception, False), "unsupported_site")
+
+    def test_spotify_playlist_pathfinder_pagination_and_fallback(self) -> None:
+        embed_tracks = [
+            {
+                "uri": f"spotify:track:trackid{i:010d}",
+                "title": f"Song {i}",
+                "subtitle": "Artist\u00a0One",
+                "duration": 200000,
+            }
+            for i in range(100)
+        ]
+        entity = {
+            "type": "playlist",
+            "title": "Big Playlist",
+            "subtitle": "Curator",
+            "coverArt": {"sources": [{"width": 640, "url": "https://i.scdn.co/pl640"}]},
+            "trackList": embed_tracks,
+        }
+
+        def make_page(offset: int, count: int) -> dict[str, object]:
+            return {
+                "data": {
+                    "playlistV2": {
+                        "content": {
+                            "totalCount": 150,
+                            "items": [
+                                {
+                                    "itemV2": {
+                                        "data": {
+                                            "__typename": "Track",
+                                            "uri": f"spotify:track:pftrack{offset + j:010d}",
+                                            "name": f"Track {offset + j}",
+                                            "artists": {"items": [{"profile": {"name": "Band"}}]},
+                                            "trackDuration": {"totalMilliseconds": 200000},
+                                            "albumOfTrack": {
+                                                "name": "Album X",
+                                                "coverArt": {"sources": [{"width": 640, "url": "https://i.scdn.co/alb640"}]},
+                                            },
+                                        }
+                                    }
+                                }
+                                for j in range(count)
+                            ],
+                        }
+                    }
+                }
+            }
+
+        with (
+            mock.patch.object(engine_runner, "_fetch_spotify_embed", return_value=(entity, "tok")),
+            mock.patch.object(
+                engine_runner,
+                "_spotify_post_pathfinder",
+                side_effect=[make_page(0, 100), make_page(100, 50)],
+            ),
+        ):
+            res = engine_runner.analyze({"url": "https://open.spotify.com/playlist/37i9dQZF1DX4o1oenSJRJd"}, "cancel")
+
+        self.assertEqual(res["kind"], "playlist")
+        self.assertEqual(res["site"], "Spotify")
+        self.assertIs(res["audioOnly"], True)
+        self.assertEqual(res["itemCount"], 150)
+        self.assertTrue(all(u.startswith("https://open.spotify.com/track/") for u in res["itemUrls"]))
+        self.assertEqual(len(res["estimates"]), 2)
+        self.assertTrue(all(e["format"] == "mp3" for e in res["estimates"]))
+
+        # Fallback to embed 100 tracks when Pathfinder fails
+        with (
+            mock.patch.object(engine_runner, "_fetch_spotify_embed", return_value=(entity, "tok")),
+            mock.patch.object(engine_runner, "_spotify_post_pathfinder", return_value=None),
+        ):
+            fallback = engine_runner.analyze({"url": "https://open.spotify.com/playlist/37i9dQZF1DX4o1oenSJRJd"}, "cancel")
+        self.assertEqual(fallback["itemCount"], 100)
+        self.assertEqual(fallback["itemTitles"][0], "Artist One - Song 0")
+
+    def test_spotify_pick_best_youtube_match(self) -> None:
+        track = {"title": "Clint Eastwood", "artist": "Gorillaz", "durationSec": 341}
+        candidates = [
+            {"id": "short_mv", "title": "Gorillaz - Clint Eastwood (Official Video)", "channel": "Gorillaz", "duration": 267},
+            {"id": "live_v", "title": "Gorillaz - Clint Eastwood (Live)", "channel": "Gorillaz", "duration": 341},
+            {"id": "topic_ok", "title": "Clint Eastwood", "channel": "Gorillaz - Topic", "duration": 341},
+        ]
+        self.assertEqual(
+            engine_runner._pick_best_youtube_match(track, candidates),
+            "https://www.youtube.com/watch?v=topic_ok",
+        )
+
+    def test_spotify_download_uses_ytsearch_and_spotify_metadata(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = pathlib.Path(tmp)
+            source_file = work_dir / "source.m4a"
+            source_file.write_bytes(b"audio")
+            seen_urls: list[str] = []
+            ffmpeg_calls: list[tuple[object, ...]] = []
+
+            class FakeYDL:
+                def __init__(self, opts: dict[str, object]) -> None:
+                    self.opts = opts
+
+                def __enter__(self) -> "FakeYDL":
+                    return self
+
+                def __exit__(self, *args: object) -> None:
+                    pass
+
+                def extract_info(self, url: str, download: bool = False) -> dict[str, object]:
+                    seen_urls.append(url)
+                    if url.startswith("ytsearch5:"):
+                        return {
+                            "entries": [
+                                {"id": "yt_best_id", "title": "Clint Eastwood", "channel": "Gorillaz - Topic", "duration": 341}
+                            ]
+                        }
+                    return {
+                        "id": "yt_best_id",
+                        "title": "YouTube Raw Title",
+                        "uploader": "Wrong Channel",
+                        "filepath": str(source_file),
+                    }
+
+            fake_yt_dlp = mock.MagicMock()
+            fake_yt_dlp.YoutubeDL = FakeYDL
+            fake_yt_dlp.utils.DownloadError = RuntimeError
+
+            sp_track = {
+                "id": "1RKUoGiLEbcXN4GY4spQDx",
+                "title": "Clint Eastwood",
+                "artist": "Gorillaz",
+                "album": "Gorillaz Album",
+                "durationSec": 341,
+                "thumbnail": "https://i.scdn.co/cover640",
+            }
+            engine_runner._spotify_remember_track(sp_track)
+
+            def fake_ffmpeg(ffmpeg_path: str, src: pathlib.Path, cover: pathlib.Path | None, out: pathlib.Path, br: int, title: str, artist: str, album: str, cancel_path: str | None = None) -> None:
+                ffmpeg_calls.append((title, artist, album, br))
+                out.write_bytes(b"mp3")
+
+            with (
+                mock.patch.dict(sys.modules, {"yt_dlp": fake_yt_dlp}),
+                mock.patch.object(engine_runner, "watch_cancel", return_value=mock.MagicMock()),
+                mock.patch.object(engine_runner, "fetch_cover_image", return_value=None) as fetch_cover,
+                mock.patch.object(engine_runner, "run_ffmpeg_mp3", side_effect=fake_ffmpeg),
+            ):
+                result = engine_runner.download(
+                    {
+                        "url": "https://open.spotify.com/track/1RKUoGiLEbcXN4GY4spQDx",
+                        "format": "mp3",
+                        "quality": {"type": "audio", "bitrate": 320},
+                        "ffmpegPath": "ffmpeg",
+                        "quickJsPath": "qjs",
+                        "outputTemplate": str(work_dir / "source.%(ext)s"),
+                    },
+                    str(work_dir / "progress.jsonl"),
+                    str(work_dir / "cancel"),
+                )
+
+            self.assertEqual(seen_urls[0], "ytsearch5:Gorillaz - Clint Eastwood")
+            self.assertEqual(seen_urls[1], "https://www.youtube.com/watch?v=yt_best_id")
+            self.assertEqual(fetch_cover.call_args.args[0]["thumbnail"], "https://i.scdn.co/cover640")
+            self.assertEqual(ffmpeg_calls, [("Clint Eastwood", "Gorillaz", "Gorillaz Album", 320)])
+            self.assertEqual(result["title"], "Clint Eastwood")
+            self.assertEqual(result["author"], "Gorillaz")
+            self.assertEqual(result["thumbnail"], "https://i.scdn.co/cover640")
+
 
 if __name__ == "__main__":
     unittest.main()

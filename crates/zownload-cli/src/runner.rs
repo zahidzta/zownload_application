@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 zahidzta
 
 use crate::{
-    args::{CliArgs, Command, EngineAction},
+    args::{CliArgs, Command, EngineAction, MediaKind},
     engine_manager::{EngineInstaller, UpdateReport},
     engine_resolve::{self, EngineSource},
     progress::{AnalysisSpinner, DownloadProgress},
@@ -18,7 +18,7 @@ use std::{
     },
 };
 use zownload_core::{
-    contract::{AnalyzeResult, AppError, DownloadRequest},
+    contract::{AnalyzeResult, AppError, DownloadRequest, Format},
     engine::{
         analysis::{self, AnalyzedPayload},
         process::Supervisor,
@@ -120,6 +120,23 @@ fn format_duration(seconds: u64) -> String {
     }
 }
 
+fn resolve_format(requested: Option<MediaKind>, audio_only: bool) -> Result<Format, CliError> {
+    if audio_only {
+        match requested {
+            Some(MediaKind::Video) => Err(CliError::Message(
+                "This URL is audio-only and cannot be downloaded as video (mp4). Use audio (mp3) instead."
+                    .into(),
+            )),
+            Some(MediaKind::Audio) | None => Ok(Format::Mp3),
+        }
+    } else {
+        match requested {
+            Some(kind) => Ok(kind.into()),
+            None => prompt::prompt_format()?.ok_or(CliError::Cancelled),
+        }
+    }
+}
+
 fn check_cancelled(cancel: &AtomicBool) -> Result<(), CliError> {
     if cancel.load(Ordering::SeqCst) {
         Err(CliError::Cancelled)
@@ -183,10 +200,8 @@ pub fn run(args: CliArgs, cancel: Arc<AtomicBool>) -> Result<(), CliError> {
                 println!("{shown_title}");
             }
 
-            let format = match args.kind {
-                Some(kind) => kind.into(),
-                None => prompt::prompt_format()?.ok_or(CliError::Cancelled)?,
-            };
+            let audio_only = video_heights.is_empty() && !audio_output_bitrates.is_empty();
+            let format = resolve_format(args.kind, audio_only)?;
             let quality = match args.quality.as_deref() {
                 Some(raw) => prompt::parse_quality_flag(
                     raw,
@@ -223,6 +238,7 @@ pub fn run(args: CliArgs, cancel: Arc<AtomicBool>) -> Result<(), CliError> {
             url,
             title,
             item_count,
+            audio_only,
             ..
         } => {
             let playlist_title = if title.trim().is_empty() {
@@ -236,10 +252,7 @@ pub fn run(args: CliArgs, cancel: Arc<AtomicBool>) -> Result<(), CliError> {
                 Some(value) => value,
                 None => prompt::prompt_playlist_zip()?.ok_or(CliError::Cancelled)?,
             };
-            let format = match args.kind {
-                Some(kind) => kind.into(),
-                None => prompt::prompt_format()?.ok_or(CliError::Cancelled)?,
-            };
+            let format = resolve_format(args.kind, audio_only.unwrap_or(false))?;
             let quality = match args.quality.as_deref() {
                 Some(raw) => prompt::parse_quality_flag(raw, format, true, &[], &[])
                     .map_err(CliError::Message)?,
@@ -583,5 +596,27 @@ mod tests {
         assert!(folder.is_dir());
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn resolve_format_handles_audio_only_items() {
+        assert_eq!(resolve_format(None, true).unwrap(), Format::Mp3);
+        assert_eq!(
+            resolve_format(Some(MediaKind::Audio), true).unwrap(),
+            Format::Mp3
+        );
+        let err = resolve_format(Some(MediaKind::Video), true).unwrap_err();
+        match err {
+            CliError::Message(msg) => assert!(msg.contains("audio-only")),
+            CliError::Cancelled => panic!("expected error message"),
+        }
+        assert_eq!(
+            resolve_format(Some(MediaKind::Video), false).unwrap(),
+            Format::Mp4
+        );
+        assert_eq!(
+            resolve_format(Some(MediaKind::Audio), false).unwrap(),
+            Format::Mp3
+        );
     }
 }

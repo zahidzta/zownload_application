@@ -161,6 +161,9 @@ pub fn analyze_with_cache_data(
     let result = (|| {
         let url = input.trim();
         let parsed = parsed_url(url)?;
+        if super::spotify::is_spotify_url(&parsed) {
+            return super::spotify::analyze_spotify(url, &parsed, cancel);
+        }
         super::ensure_yt_dlp_cache_dir(paths);
         let impersonate = super::site_fallbacks::is_tiktok_url(&parsed);
         let skip_youtube_js = is_youtube_url(&parsed);
@@ -311,7 +314,10 @@ pub(crate) fn expand_playlist_classified(
     let mut broken = false;
     let result = (|| {
         let url = input.trim();
-        parsed_url(url)?;
+        let parsed = parsed_url(url)?;
+        if super::spotify::is_spotify_url(&parsed) {
+            return super::spotify::expand_spotify_playlist(url, &parsed, cancel);
+        }
         super::ensure_yt_dlp_cache_dir(paths);
         let output = supervisor
             .run(
@@ -892,7 +898,7 @@ pub(crate) fn run_failure_is_breakage(error: &RunError) -> bool {
     !matches!(error, RunError::Cancelled)
 }
 
-fn process_error(error: RunError) -> AppError {
+pub(crate) fn process_error(error: RunError) -> AppError {
     let code = match &error {
         RunError::Io(error) if error.kind() == std::io::ErrorKind::NotFound => {
             ErrorCode::EngineMissing
@@ -1250,6 +1256,7 @@ fn parse_raw_result(input_url: &str, url: &Url, raw: &RawInfo) -> Result<Analyze
             item_count,
             item_titles,
             estimates: playlist_estimates(entries, item_count, raw.duration),
+            audio_only: None,
         })
     } else if matches!(nonempty_str(&raw.kind), None | Some("video")) {
         let duration_sec = duration_seconds(raw.duration);

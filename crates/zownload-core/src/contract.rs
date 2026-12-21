@@ -181,6 +181,8 @@ pub enum AnalyzeResult {
         item_titles: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         estimates: Option<Vec<PlaylistEstimate>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audio_only: Option<bool>,
     },
 }
 
@@ -494,6 +496,7 @@ mod tests {
                     estimated_bytes: 45_000_000,
                 },
             ]),
+            audio_only: None,
         };
         let encoded = serde_json::to_value(&playlist).unwrap();
         assert_eq!(encoded["estimates"][0]["format"], "mp3");
