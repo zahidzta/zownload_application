@@ -8,12 +8,12 @@ This document is designed for human contributors and AI coding assistants. Pass 
 
 ## 1. Design Invariants & Core Rules
 
-1. **Zero telemetry & local-only execution:** No analytics, crash reporters, or third-party servers. Network calls only go to media hosts (via `yt-dlp` / HTTP fallbacks) and GitHub Releases (explicit update checks).
+1. **Zero telemetry & local-only execution:** No analytics, crash reporters, or third-party servers. Network calls only go to media hosts (via `yt-dlp` / HTTP fallbacks / Spotify embed & Pathfinder v2), LRCLIB (`lrclib.net`) for best-effort synced lyrics on eligible MP3 downloads, and GitHub Releases (explicit update checks).
 2. **Strict TS ↔ Rust contract parity:** Every public command, event, and payload type is mirrored between [shared/contract.ts](shared/contract.ts) and [crates/zownload-core/src/contract.rs](crates/zownload-core/src/contract.rs), validated against [tests/contract-fixtures.json](tests/contract-fixtures.json) by both `npm run check:contracts` and `cargo test --test contract_parity`.
 3. **Single active download worker:** The queue executes one item (or one playlist item sequentially) at a time on both desktop (`crates/zownload-core/src/engine/queue.rs`) and Android (`src-tauri/src/engine/android_queue.rs`), using durable SQLite state transitions.
 4. **Desktop / CLI / Android parity:**
    - Desktop and the standalone CLI (`zownload-cli`) share the exact same Rust engine (`crates/zownload-core/src/engine/`).
-   - Behavioral changes to analysis, size estimates, multi-stream progress tracking, fallback extractors, or status transitions must be kept aligned between `crates/zownload-core/src/engine/` and the Android Python runner ([src-tauri/gen/android/app/src/main/assets/engine_runner.py](src-tauri/gen/android/app/src/main/assets/engine_runner.py)).
+   - Behavioral changes to analysis, size estimates, multi-stream progress tracking, fallback extractors, Spotify resolution, synced lyrics embedding, or status transitions must be kept aligned between `crates/zownload-core/src/engine/` (including `spotify.rs` and `lyrics.rs`) and the Android Python runner ([src-tauri/gen/android/app/src/main/assets/engine_runner.py](src-tauri/gen/android/app/src/main/assets/engine_runner.py)).
 5. **Process supervision & security:** Desktop and CLI child processes (`yt-dlp`, `ffmpeg`, `qjs`) run under OS process-tree supervision ([crates/zownload-core/src/engine/process/windows.rs](crates/zownload-core/src/engine/process/windows.rs) Job Objects on Windows; process groups on Unix in [crates/zownload-core/src/engine/process/unix.rs](crates/zownload-core/src/engine/process/unix.rs)), with pinned JS runtimes (`--no-js-runtimes --js-runtimes quickjs:...`) and `shell`-free argument arrays.
 6. **Isolated Cargo workspaces:** `crates/Cargo.toml` manages `zownload-core` and `zownload-cli`, while `src-tauri/Cargo.toml` stays an independent crate with a path dependency on `zownload-core` (no root `Cargo.toml`, preserving `src-tauri/Cargo.lock`, `src-tauri/target/`, `build.rs`, desktop release workflows, Android Gradle `rootDirRel`, and `scripts/release-compliance/build-compliance-bundle.py`).
 7. **Formatting & lint gate:** CI runs `cargo fmt --check`, `npm run check:contracts`, `npm run build`, `npm run test:ui`, and `cargo test`.
@@ -26,7 +26,7 @@ This document is designed for human contributors and AI coding assistants. Pass 
 | --- | --- |
 | [src/](src) | React 19 UI, Zustand download flow store ([src/state/downloadFlow.ts](src/state/downloadFlow.ts)), UI transport abstraction ([src/transport/](src/transport)), i18n wrapper ([src/i18n.ts](src/i18n.ts)), formatting helpers ([src/utils/formatSize.ts](src/utils/formatSize.ts)). |
 | [shared/](shared) | Shared TypeScript IPC contract ([shared/contract.ts](shared/contract.ts)) and EN/ES translation catalogs ([shared/i18n/en.ts](shared/i18n/en.ts), [shared/i18n/es.ts](shared/i18n/es.ts)). |
-| [crates/zownload-core/](crates/zownload-core) | Shared Rust core crate (`contract.rs`, `playlist.rs`, `diagnostics.rs`, `AnalysisCache`, `persistence/`, and desktop/CLI `engine/`). |
+| [crates/zownload-core/](crates/zownload-core) | Shared Rust core crate (`contract.rs`, `playlist.rs`, `diagnostics.rs`, `AnalysisCache`, `persistence/`, and desktop/CLI `engine/` including `spotify.rs` and `lyrics.rs`). |
 | [crates/zownload-cli/](crates/zownload-cli) | Standalone `zownload` terminal binary (`args.rs`, `prompt.rs`, `progress.rs`, `engine_resolve.rs`, `engine_manager.rs`, `runner.rs`). |
 | [src-tauri/src/](src-tauri/src) | Tauri desktop/Android shell (`lib.rs` re-exporting `zownload-core`, `commands/mod.rs`, `app_update.rs`, `external_links.rs`, and Android bridge `engine/android*.rs`). |
 | [src-tauri/gen/android/](src-tauri/gen/android) | Android Kotlin shell, foreground service (`DownloadForegroundService.kt`), MediaStore / SAF output writers, CPython JNI bridge (`NativePythonBridge.kt`), and embedded [engine_runner.py](src-tauri/gen/android/app/src/main/assets/engine_runner.py). |
@@ -58,9 +58,10 @@ This document is designed for human contributors and AI coding assistants. Pass 
 +----------------------------------+   +----------------------------------+
 | zownload-core (shared Rust)      |   | Android Engine Bridge            |
 | - analysis.rs + site_fallbacks   |   | - android_queue.rs + android_zip |
-| - queue.rs + single.rs + zip     |   | - AndroidEnginePlugin.kt / JNI   |
-| - persistence/* + AnalysisCache  |   | - engine_runner.py (yt-dlp+FFmpeg|
-| - yt-dlp + FFmpeg + QuickJS      |   |   + QuickJS in embedded CPython) |
+| - spotify.rs + lyrics.rs         |   | - AndroidEnginePlugin.kt / JNI   |
+| - queue.rs + single.rs + zip     |   | - engine_runner.py (yt-dlp+FFmpeg|
+| - persistence/* + AnalysisCache  |   |   + QuickJS + Spotify + lyrics   |
+| - yt-dlp + FFmpeg + QuickJS      |   |   in embedded CPython)           |
 | - updater.rs (yt-dlp binary)     |   +----------------------------------+
 +----------------+-----------------+
                  ^
@@ -76,7 +77,7 @@ This document is designed for human contributors and AI coding assistants. Pass 
 ### Frontend (`src/` & `shared/`)
 
 - **View switching & state:** [src/state/downloadFlow.ts](src/state/downloadFlow.ts) holds the Zustand store orchestrating URL submission, cancellation (`analysis:cancel`), format/quality selection (`mp3` bitrates `[320, 256, 192, 128]`; `mp4` extracted heights or playlist `max`/`min`), queue actions, history, notifications, settings, and updater state.
-- **Audio-only fallback in UI:** If a single-item analysis returns no `videoHeights`, `downloadFlow.ts` automatically falls back from `mp4` to `mp3` so audio-only sources (e.g., SoundCloud) remain directly downloadable.
+- **Audio-only fallback in UI:** If a single-item analysis returns no `videoHeights`, or a playlist returns `audioOnly: true` (e.g., Spotify albums/playlists), `downloadFlow.ts` automatically falls back from `mp4` to `mp3` so audio-only sources remain directly downloadable.
 - **Transport abstraction & Simulator:** Components never call `@tauri-apps/api` directly; they go through `AppTransport` ([src/transport/types.ts](src/transport/types.ts)). [src/transport/tauri.ts](src/transport/tauri.ts) is used in production, while [src/transport/simulator.ts](src/transport/simulator.ts) powers browser dev previews and deterministic Vitest interactive tests.
 - **Size formatting & Queue status UI:**
   - [src/utils/formatSize.ts](src/utils/formatSize.ts) formats `estimatedBytes` into locale-aware `~X.X GB`, `~X.X MB`, or `~X KB` strings inside [SinglePreview.tsx](src/components/SinglePreview.tsx) and [PlaylistPreview.tsx](src/components/PlaylistPreview.tsx).
@@ -104,11 +105,17 @@ This document is designed for human contributors and AI coding assistants. Pass 
     - **Vimeo:** Resolves `player.vimeo.com/video/<id>` with `Referer: https://vimeo.com/` when login-gated and patches metadata/duration.
     - **Reddit:** Resolves shortlinks (`/s/...`), extracts the `v.redd.it` DASH/HLS manifest via `mediaembed`, fetches title/author via oEmbed and thumbnail via `embed.reddit.com`, and computes MPD duration.
     - **SoundCloud playlists:** Derives clean entry titles from URL slugs when flat playlist entries omit `title`.
-  - **Estimates:** Computes `SingleEstimate` (MP3 output bitrate × duration; MP4 best video + best audio if `acodec == "none"`) and `PlaylistEstimate` (`max`/`min` totals from entry durations).
+  - **Spotify resolver (`spotify.rs`):**
+    - Supports public tracks, albums, and playlists (`open.spotify.com`, `play.spotify.com`, `spotify.link`, `spoti.fi`, `spotify.app.link`, plus `/intl-*/`, `/embed/`, and `/user/*/playlist/` routes) without login or API keys; rejects unsupported Spotify paths (`/artist/`, `/episode/`, `/collection/`) with `UnsupportedSite`.
+    - Extracts metadata and anonymous bearer tokens from `open.spotify.com/embed/{track|album|playlist}/{id}` (`__NEXT_DATA__`), normalizing NBSP (`\u00a0`) separators. When collections return `>= 95` tracks, paginates Spotify Pathfinder v2 (`fetchPlaylistContents` / `queryAlbumTracks`) up to 2,000 tracks, gracefully falling back to the 100 embed tracks on error.
+    - Returns `AnalyzeResult::Playlist` with `audio_only: Some(true)` and canonical `https://open.spotify.com/track/<id>` entry URLs (satisfying `PlaylistSnapshot::validate` and `android_contract.rs`), and caches `SpotifyTrackMeta` in memory (2,048 entries, 30-min TTL).
+    - At download time, searches `ytsearch5:` via `yt-dlp --flat-playlist --dump-single-json -- <query>`, picks the best audio match via deterministic scoring (duration delta, ` - Topic` channel bonus, title/artist overlap, and live/remix/slowed/music-video penalties), downloads via YouTube's fast path, and overrides ID3 metadata (`title`, `artist`, `album`) and cover art (640×640) with Spotify's originals.
+  - **Estimates:** Computes `SingleEstimate` (MP3 output bitrate × duration; MP4 best video + best audio if `acodec == "none"`) and `PlaylistEstimate` (`max`/`min` totals from entry durations; MP3-only for Spotify collections).
   - **Thumbnails:** Avoids YouTube placeholder `/no_thumbnail.jpg` and unverified `/s_p/.../maxresdefault.{jpg,webp}` URLs, scanning playlist entries when the top-level cover is missing.
-- **Downloads, Progress & Post-Processing (`single.rs`, `queue.rs`):**
+- **Downloads, Progress & Post-Processing (`single.rs`, `queue.rs`, `lyrics.rs`):**
   - **Cached-info reuse:** Desktop `AnalysisCache` ([src-tauri/src/lib.rs](src-tauri/src/lib.rs)) caches single `info.json` and playlist snapshots so `run_single` can download via `--load-info-json` without re-analyzing, automatically invalidating and retrying live if cached URLs expire (e.g., HTTP 403).
   - **Continuous multi-stream progress:** Passes `before_dl:ZPF|...` (`requested_formats`) and `ZP1|...|%(info.format_id|)s`. `Lines` weights combined progress by planned stream byte sizes (or `85% / 15%` when sizes are unknown, e.g., HLS), clamps progress monotonically so estimates never jump backwards, immediately emits `Observation::PostProcessing` when the final stream finishes (since `--print` triggers `--quiet` on stdout), and sniffs `.image` files via magic bytes when muxing MP4/MP3 cover art.
+  - **Embedded synced lyrics (`lyrics.rs`):** Automatically runs best-effort on MP3 downloads whose original request URL is Spotify, YouTube / YouTube Music, or SoundCloud (skipped for MP4 and all other sites). Cleans YouTube/SoundCloud title/artist noise (` - Topic`, `(Official Video)`, etc.), guards duration (`30s–900s`), queries LRCLIB (`/api/get` then `/api/search` with deterministic title/artist/duration scoring), parses LRC timestamps, and atomically injects pure ID3v2.3 `SYLT` (UTF-16LE BOM + big-endian ms) and `USLT` (LRC text) frames while preserving all existing frames (`TIT2`, `TPE1`, `TALB`, `APIC`) and audio bytes.
   - **Output & ZIP packaging:** `zip_output.rs` stages playlist items and commits uncompressed `.zip` archives atomically.
 - **Persistence & Crash Recovery (`persistence/`):**
   - SQLite (`rusqlite` bundled) stores `settings`, `queue` rows + serialized `PlaylistSnapshot` / `DownloadPaths` (`next_index` atomic progress), `history`, and `notifications`.
@@ -120,14 +127,14 @@ This document is designed for human contributors and AI coding assistants. Pass 
 ### Android Architecture (`src-tauri/gen/android/` & `engine/android_*.rs`)
 
 - **Rust coordinator (`android_queue.rs`, `android_zip.rs`):** Manages the same queue, SQLite persistence, and `.zip` streaming state machine on Android, delegating extraction/downloads to Kotlin (`AndroidEnginePlugin.kt` → `AndroidEngineAdapter.kt` → `NativePythonBridge.kt`).
-- **Python runner ([engine_runner.py](src-tauri/gen/android/app/src/main/assets/engine_runner.py)):** Runs inside embedded CPython (`arm64-v8a`) with bundled `yt-dlp`, `yt-dlp-ejs`, `FFmpeg`, and `QuickJS`. Implements the same YouTube `player_skip=js` + fallback, Vimeo/Reddit/SoundCloud fallbacks, single/playlist size estimates, continuous monotonic `ProgressTracker`, and `postProcessing` emission.
+- **Python runner ([engine_runner.py](src-tauri/gen/android/app/src/main/assets/engine_runner.py)):** Runs inside embedded CPython (`arm64-v8a`) with bundled `yt-dlp`, `yt-dlp-ejs`, `FFmpeg`, and `QuickJS`. Implements the same YouTube `player_skip=js` + fallback, Vimeo/Reddit/SoundCloud fallbacks, Spotify embed/Pathfinder v2 + `ytsearch5:` resolver, LRCLIB + pure-Python ID3v2.3 `SYLT`/`USLT` lyrics embedding, single/playlist size estimates, continuous monotonic `ProgressTracker`, and `postProcessing` emission.
 - **Foreground service & Storage:** `DownloadForegroundService.kt` displays localized progress notifications, and `MediaStoreOutput.kt` / `SafOutput.kt` publish files without legacy storage permissions on Android 10+.
 
 ### Standalone CLI Architecture (`crates/zownload-cli/`)
 
 - **Command surface (`args.rs`, `runner.rs`):** Supports `zownload`, `zownload "<url>"`, `zownload "<url>" audio|video`, `-o/--output <DIR>` (defaulting to current working directory), `-q/--quality <QUALITY>`, `--zip`/`--no-zip` for playlists, `--engine-dir <DIR>` (or `ZOWNLOAD_ENGINE_DIR`), and `zownload engine {status,install,update}`.
 - **Terminal UX (`prompt.rs`, `progress.rs`):** Minimal plain-text prompts in English using arrow-key + Enter selection via `console::Term` (with automatic numbered fallback for non-TTY stdin/stderr), ASCII spinner during analysis, ASCII progress bar (`indicatif`) driven by `Observation` callbacks, and `ctrlc` cancellation cleaning temporary `work_dir` / incomplete `.zip` state.
-- **Single & Playlist execution (`runner.rs`):** Reuses `analyze_with_cache_data` + `run_single_with_cache` to avoid duplicate YouTube/site extractions, and `run_playlist_entry` + `ZipOutput` (`.zip` or sanitized folder) for playlists.
+- **Single & Playlist execution (`runner.rs`):** Reuses `analyze_with_cache_data` + `run_single_with_cache` to avoid duplicate YouTube/site extractions, automatically selects `mp3` (and rejects forced `video` with a clear error) for audio-only singles and `audio_only` playlists, and uses `run_playlist_entry` + `ZipOutput` (`.zip` or sanitized folder) for playlists.
 - **Self-managed engine (`engine_resolve.rs`, `engine_manager.rs`):**
   - Resolves `--engine-dir` → CLI-owned `<cli_data_dir>/engine` → read-only Zownload Desktop `<app_local_data_dir>/com.zownload.app/engine` (always keeping `yt-dlp-cache` and download staging isolated inside `<cli_data_dir>`).
   - When absent, automatically downloads official `yt-dlp` (`SHA2-256SUMS` verified) and repo-published `zownload-engine-<platform>.zip` (`FFmpeg` + `QuickJS`, plus `ffprobe` on macOS, `SHA256SUMS` verified), falling back from `/releases/latest` to `/releases?per_page=20` so desktop `app-v*` releases do not shadow `cli-v*` engine packs.
@@ -238,5 +245,5 @@ node scripts/cli-release/test-packaging.mjs
 
 - **Changing an IPC command or payload shape:** Update both [shared/contract.ts](shared/contract.ts) and [crates/zownload-core/src/contract.rs](crates/zownload-core/src/contract.rs), update [src/transport/simulator.ts](src/transport/simulator.ts) and [tests/contract-fixtures.json](tests/contract-fixtures.json) if required, and run `npm run check:contracts` + `cargo test --test contract_parity`.
 - **Adding UI text or error codes:** Add entries to both [shared/i18n/en.ts](shared/i18n/en.ts) and [shared/i18n/es.ts](shared/i18n/es.ts) (enforced by TypeScript's `CatalogShape<typeof en>`).
-- **Modifying `yt-dlp` extraction, progress parsing, or site fallbacks:** Update both shared Rust (`crates/zownload-core/src/engine/{analysis,single,site_fallbacks}.rs`) and Android Python (`engine_runner.py`), plus unit tests in both languages.
+- **Modifying `yt-dlp` extraction, progress parsing, site fallbacks, Spotify, or lyrics:** Update both shared Rust (`crates/zownload-core/src/engine/{analysis,single,site_fallbacks,spotify,lyrics}.rs`) and Android Python (`engine_runner.py`), plus unit tests in both languages.
 - **Always run `cargo fmt` on both `src-tauri/Cargo.toml` and `crates/Cargo.toml`** before pushing; `Foundation CI` fails the `linux` job on any `rustfmt` diff.

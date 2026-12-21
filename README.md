@@ -17,13 +17,12 @@ Zownload is a simple, local, zero-telemetry app to download videos and audio as 
 
 Zownload supports hundreds of sites, including:
 
-- YouTube & YouTube Music
-- Spotify (public tracks, albums, and playlists)
+- YouTube & YouTube Music (tracks, albums, and playlists)
+- Spotify (tracks, albums, and playlists)
 - Instagram
 - TikTok
 - Vimeo
 - Reddit
-- SoundCloud
 - X (Twitter)
 - Twitch
 - Facebook

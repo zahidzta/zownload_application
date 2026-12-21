@@ -1,6 +1,6 @@
 {
   "name": "@zahidzta/zownload",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Minimal CLI for downloading video and audio",
   "license": "GPL-3.0-or-later",
   "bin": {
@@ -27,9 +27,9 @@
     "url": "https://github.com/zahidzta/zownload_application/issues"
   },
   "optionalDependencies": {
-    "@zahidzta/zownload-win32-x64": "1.1.0",
-    "@zahidzta/zownload-darwin-arm64": "1.1.0",
-    "@zahidzta/zownload-darwin-x64": "1.1.0",
-    "@zahidzta/zownload-linux-x64": "1.1.0"
+    "@zahidzta/zownload-win32-x64": "1.2.0",
+    "@zahidzta/zownload-darwin-arm64": "1.2.0",
+    "@zahidzta/zownload-darwin-x64": "1.2.0",
+    "@zahidzta/zownload-linux-x64": "1.2.0"
   }
 }

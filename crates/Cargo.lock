@@ -2079,7 +2079,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zownload-cli"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "clap",
  "console",
@@ -2098,7 +2098,7 @@ dependencies = [
 
 [[package]]
 name = "zownload-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "libc",
  "reqwest",
