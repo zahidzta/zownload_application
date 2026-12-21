@@ -113,7 +113,10 @@ test("npm wrapper bin/zownload.js forwards arguments and exit code", () => {
     encoding: "utf8",
   });
   assert.equal(run.status, 0);
-  assert.match(run.stdout, /zownload 1\.1\.0/);
+  const cargoToml = fs.readFileSync(path.join(REPO_ROOT, "crates/Cargo.toml"), "utf8");
+  const versionMatch = cargoToml.match(/^version\s*=\s*"([^"]+)"/m);
+  assert.ok(versionMatch, "version missing from crates/Cargo.toml");
+  assert.equal(run.stdout.trim(), `zownload ${versionMatch[1]}`);
 });
 
 test("npm wrapper bin/postinstall.js exits cleanly with code 0", () => {
