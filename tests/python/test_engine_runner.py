@@ -712,6 +712,186 @@ class EngineRunnerOpt10Tests(unittest.TestCase):
             self.assertEqual(result["author"], "Gorillaz")
             self.assertEqual(result["thumbnail"], "https://i.scdn.co/cover640")
 
+    def test_lyrics_eligibility_query_cleaning_and_lrc_parsing(self) -> None:
+        for allowed in (
+            "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT",
+            "https://spotify.link/abc123",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://music.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://youtu.be/dQw4w9WgXcQ",
+            "https://soundcloud.com/artist/song",
+            "https://on.soundcloud.com/abc",
+        ):
+            self.assertTrue(engine_runner._is_lyrics_eligible_url(allowed), allowed)
+        for rejected in (
+            "https://www.tiktok.com/@user/video/12345",
+            "https://vimeo.com/123456",
+            "https://www.instagram.com/reel/abc/",
+            "https://www.reddit.com/r/videos/comments/abc123/test/",
+        ):
+            self.assertFalse(engine_runner._is_lyrics_eligible_url(rejected), rejected)
+
+        self.assertEqual(
+            engine_runner._clean_lyrics_query(
+                "Rick Astley - Topic",
+                "Never Gonna Give You Up (Official Video) (4K Remaster) | Hits",
+                None,
+            ),
+            ("Rick Astley", "Never Gonna Give You Up"),
+        )
+        self.assertEqual(
+            engine_runner._clean_lyrics_query(
+                "Uploader",
+                "Gorillaz - Clint Eastwood [Official Audio] (HQ)",
+                None,
+            ),
+            ("Gorillaz", "Clint Eastwood"),
+        )
+        self.assertEqual(
+            engine_runner._clean_lyrics_query(
+                "Artist - Topic",
+                "Ignored Title (Video Oficial)",
+                "Real Track",
+            ),
+            ("Artist", "Real Track"),
+        )
+
+        lrc = "[ar:A]\n[offset:500]\n[00:02.00][00:10.250]Chorus\n[00:01]Intro\n[00:05.00]\n"
+        self.assertEqual(
+            engine_runner._parse_lrc_lines(lrc),
+            [("Intro", 1500), ("Chorus", 2500), ("Chorus", 10750)],
+        )
+
+    def test_lyrics_matching_and_id3v23_embedding(self) -> None:
+        import struct, tempfile
+
+        candidates = [
+            {
+                "artistName": "Rick Astley",
+                "trackName": "Never Gonna Give You Up",
+                "duration": 214.0,
+                "plainLyrics": "plain only",
+            },
+            {
+                "artistName": "Rick Astley",
+                "trackName": "Never Gonna Give You Up",
+                "duration": 213.5,
+                "syncedLyrics": "[00:18.83]We're no strangers to love",
+            },
+        ]
+        picked = engine_runner._pick_best_lrclib_match(
+            "Rick Astley", "Never Gonna Give You Up", 214.0, candidates
+        )
+        self.assertIsNotNone(picked)
+        assert picked is not None
+        self.assertEqual(picked["syncedLines"], [("We're no strangers to love", 18830)])
+        self.assertIsNone(
+            engine_runner._pick_best_lrclib_match(
+                "Creator", "How to Bake Bread", 214.0, candidates
+            )
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            mp3 = pathlib.Path(tmp) / "song.mp3"
+            existing = (
+                engine_runner._build_id3v23_frame(b"TIT2", b"\x00Song")
+                + engine_runner._build_id3v23_frame(b"APIC", b"\x00image/jpeg\x00\x03\x00\xff\xd8\xff")
+                + engine_runner._build_uslt_frame("old")
+            )
+            audio = b"\xff\xfb\x90\x00AUDIO"
+            mp3.write_bytes(b"ID3\x03\x00\x00" + engine_runner._id3_syncsafe_encode(len(existing)) + existing + audio)
+            ok = engine_runner._embed_id3v23_lyrics(
+                mp3,
+                {
+                    "syncedLrc": "[00:01.25] Hola canción",
+                    "plainText": None,
+                    "syncedLines": [("Hola canción", 1250)],
+                },
+            )
+            self.assertTrue(ok)
+            updated = mp3.read_bytes()
+            tag_size = engine_runner._id3_syncsafe_decode(updated[6:10])
+            self.assertEqual(updated[10 + tag_size :], audio)
+            frames = updated[10 : 10 + tag_size]
+            ids: list[bytes] = []
+            sylt_body = b""
+            pos = 0
+            while pos + 10 <= len(frames):
+                fid = frames[pos : pos + 4]
+                fsize = struct.unpack(">I", frames[pos + 4 : pos + 8])[0]
+                ids.append(fid)
+                if fid == b"SYLT":
+                    sylt_body = frames[pos + 10 : pos + 10 + fsize]
+                pos += 10 + fsize
+            self.assertEqual(ids, [b"TIT2", b"APIC", b"SYLT", b"USLT"])
+            self.assertEqual(sylt_body[:10], b"\x01xxx\x02\x01\xff\xfe\x00\x00")
+            self.assertEqual(sylt_body[-4:], struct.pack(">I", 1250))
+            self.assertEqual(sylt_body[12:-6].decode("utf-16-le"), "Hola canción")
+
+    def test_download_fetches_lyrics_only_for_eligible_mp3_sources(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work_dir = pathlib.Path(tmp)
+            source_file = work_dir / "source.m4a"
+            source_file.write_bytes(b"audio")
+
+            class FakeYDL:
+                def __init__(self, opts: dict[str, object]) -> None:
+                    self.opts = opts
+
+                def __enter__(self) -> "FakeYDL":
+                    return self
+
+                def __exit__(self, *args: object) -> None:
+                    pass
+
+                def extract_info(self, url: str, download: bool = False) -> dict[str, object]:
+                    return {
+                        "id": "vid",
+                        "title": "Song",
+                        "uploader": "Artist",
+                        "duration": 200,
+                        "filepath": str(source_file),
+                    }
+
+            fake_yt_dlp = mock.MagicMock()
+            fake_yt_dlp.YoutubeDL = FakeYDL
+            fake_yt_dlp.utils.DownloadError = RuntimeError
+
+            def fake_ffmpeg(ffmpeg_path: str, src: pathlib.Path, cover: pathlib.Path | None, out: pathlib.Path, *args: object, **kwargs: object) -> None:
+                out.write_bytes(b"mp3")
+
+            def run_case(url: str, fmt: str) -> int:
+                if not source_file.exists():
+                    source_file.write_bytes(b"audio")
+                with (
+                    mock.patch.dict(sys.modules, {"yt_dlp": fake_yt_dlp}),
+                    mock.patch.object(engine_runner, "watch_cancel", return_value=mock.MagicMock()),
+                    mock.patch.object(engine_runner, "fetch_cover_image", return_value=None),
+                    mock.patch.object(engine_runner, "run_ffmpeg_mp3", side_effect=fake_ffmpeg),
+                    mock.patch.object(engine_runner, "tag_mp4_best_effort"),
+                    mock.patch.object(engine_runner, "_fetch_synced_lyrics", return_value=None) as fetch_mock,
+                ):
+                    engine_runner.download(
+                        {
+                            "url": url,
+                            "format": fmt,
+                            "quality": {"type": "audio", "bitrate": 320} if fmt == "mp3" else {"type": "max"},
+                            "ffmpegPath": "ffmpeg",
+                            "quickJsPath": "qjs",
+                            "outputTemplate": str(work_dir / "source.%(ext)s"),
+                        },
+                        str(work_dir / "progress.jsonl"),
+                        str(work_dir / "cancel"),
+                    )
+                    return fetch_mock.call_count
+
+            self.assertEqual(run_case("https://music.youtube.com/watch?v=abc", "mp3"), 1)
+            self.assertEqual(run_case("https://soundcloud.com/artist/song", "mp3"), 1)
+            self.assertEqual(run_case("https://www.tiktok.com/@u/video/1", "mp3"), 0)
+            self.assertEqual(run_case("https://www.youtube.com/watch?v=abc", "mp4"), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

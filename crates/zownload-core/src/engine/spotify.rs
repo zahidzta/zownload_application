@@ -112,6 +112,7 @@ pub(crate) struct SpotifyDownloadTarget {
     pub title: String,
     pub artist: String,
     pub album: Option<String>,
+    pub duration_sec: u64,
     pub thumbnail: Option<String>,
 }
 
@@ -1117,6 +1118,7 @@ pub(crate) fn resolve_spotify_download(
         title: meta.title,
         artist: meta.artist,
         album: meta.album,
+        duration_sec: meta.duration_sec,
         thumbnail: meta.thumbnail,
     })
 }

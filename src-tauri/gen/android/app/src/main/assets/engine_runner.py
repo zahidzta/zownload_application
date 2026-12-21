@@ -12,6 +12,7 @@ import os
 import pathlib
 import re
 import signal
+import struct
 import subprocess
 import sys
 import threading
@@ -75,6 +76,38 @@ _SPOTIFY_TRACK_CACHE_LOCK = threading.Lock()
 _SPOTIFY_TRACK_CACHE: dict[str, tuple[float, dict[str, object]]] = {}
 _SPOTIFY_TRACK_CACHE_TTL_SEC = 1800.0
 _SPOTIFY_TRACK_CACHE_MAX_ENTRIES = 2048
+
+_LRCLIB_USER_AGENT = "Zownload/1.2.0"
+_LRCLIB_GET_URL = "https://lrclib.net/api/get"
+_LRCLIB_SEARCH_URL = "https://lrclib.net/api/search"
+_LRCLIB_MAX_BYTES = 1024 * 1024
+_LYRICS_MIN_DURATION_SEC = 30.0
+_LYRICS_MAX_DURATION_SEC = 900.0
+_LYRICS_MAX_DURATION_DELTA_SEC = 25.0
+_LYRICS_NOISY_TAGS = (
+    "official music video",
+    "official lyric video",
+    "official audio",
+    "official video",
+    "official visualizer",
+    "music video",
+    "lyric video",
+    "video oficial",
+    "audio oficial",
+    "visualizer",
+    "lyrics",
+    "lyric",
+    "letra",
+    "audio",
+    "remaster",
+    "remastered",
+    "4k",
+    "hd",
+    "hq",
+    "mv",
+)
+_LRC_LINE_RE = re.compile(r"\[(\d+):(\d+)(?:\.(\d+))?\]")
+_LRC_OFFSET_RE = re.compile(r"^\[offset:\s*([+-]?\d+)\s*\]$", re.IGNORECASE)
 
 
 def _remember_info(url: str, downloader: object, info: dict[str, object]) -> None:
@@ -1209,6 +1242,419 @@ def _resolve_spotify_download(
     return youtube_url, track
 
 
+def _is_lyrics_eligible_url(url: str) -> bool:
+    parsed = urllib.parse.urlparse(url.strip())
+    if parsed.scheme not in ("http", "https"):
+        return False
+    return (
+        _is_spotify_url(url)
+        or _host_matches(url, "youtube.com")
+        or _host_matches(url, "youtu.be")
+        or _host_matches(url, "soundcloud.com")
+        or _host_matches(url, "snd.sc")
+    )
+
+
+def _strip_topic_suffix(artist: str) -> str:
+    clean = _spotify_normalize_text(artist)
+    for suffix in (" - Topic", " - topic", " \u2013 Topic", " \u2014 Topic"):
+        if clean.endswith(suffix):
+            trimmed = clean[: -len(suffix)].strip()
+            if trimmed:
+                return trimmed
+    return clean
+
+
+def _is_noisy_lyrics_tag(content: str) -> bool:
+    lower = content.strip().lower()
+    if not lower:
+        return False
+    if any(tag in lower for tag in _LYRICS_NOISY_TAGS):
+        return True
+    return lower == "official" or (len(lower) >= 4 and lower.endswith("p") and lower[:-1].isdigit())
+
+
+def _strip_noisy_brackets(text: str) -> str:
+    out: list[str] = []
+    i = 0
+    length = len(text)
+    while i < length:
+        ch = text[i]
+        close = ")" if ch == "(" else ("]" if ch == "[" else None)
+        if close is not None:
+            end_idx = text.find(close, i + 1)
+            if end_idx != -1 and _is_noisy_lyrics_tag(text[i + 1 : end_idx]):
+                out.append(" ")
+                i = end_idx + 1
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _clean_lyrics_title_noise(raw: str) -> str:
+    first_pipe = raw.split(" | ", 1)[0]
+    return _spotify_normalize_text(_strip_noisy_brackets(first_pipe))
+
+
+def _split_artist_title(title: str) -> tuple[str, str] | None:
+    for sep in (" - ", " \u2013 ", " \u2014 "):
+        if sep in title:
+            left, right = title.split(sep, 1)
+            a = _spotify_normalize_text(left)
+            t = _spotify_normalize_text(right)
+            if a and t:
+                return a, t
+    return None
+
+
+def _clean_lyrics_query(artist: str, title: str, track_override: str | None = None) -> tuple[str, str]:
+    clean_artist = _strip_topic_suffix(artist)
+    override = _spotify_normalize_text(track_override or "")
+    if override:
+        return clean_artist, _clean_lyrics_title_noise(override)
+    cleaned_title = _clean_lyrics_title_noise(title)
+    split = _split_artist_title(cleaned_title)
+    if split is not None:
+        return split
+    return clean_artist, cleaned_title
+
+
+def _fallback_lyrics_query(
+    artist: str, title: str, primary: tuple[str, str]
+) -> tuple[str, str] | None:
+    clean_artist = _strip_topic_suffix(artist)
+    cleaned_title = _clean_lyrics_title_noise(title)
+    if clean_artist and cleaned_title and (clean_artist, cleaned_title) != primary:
+        return clean_artist, cleaned_title
+    return None
+
+
+def _parse_lrc_lines(lrc: str) -> list[tuple[str, int]]:
+    offset_ms = 0
+    entries: list[tuple[int, int, str]] = []
+    order = 0
+    for raw_line in lrc.splitlines():
+        rest = raw_line.strip()
+        if not rest:
+            continue
+        offset_match = _LRC_OFFSET_RE.match(rest)
+        if offset_match:
+            offset_ms = int(offset_match.group(1))
+            continue
+        timestamps: list[int] = []
+        while rest.startswith("["):
+            tag_match = _LRC_LINE_RE.match(rest)
+            if not tag_match:
+                if not timestamps:
+                    rest = ""
+                break
+            minutes = int(tag_match.group(1))
+            seconds = int(tag_match.group(2))
+            frac = tag_match.group(3) or ""
+            if not frac:
+                millis = 0
+            elif len(frac) == 1:
+                millis = int(frac) * 100
+            elif len(frac) == 2:
+                millis = int(frac) * 10
+            else:
+                millis = int(frac[:3])
+            timestamps.append((minutes * 60 + seconds) * 1000 + millis)
+            rest = rest[tag_match.end() :]
+        if not timestamps:
+            continue
+        text = rest.strip()
+        if not text:
+            continue
+        for ts in timestamps:
+            entries.append((ts, order, text))
+            order += 1
+    adjusted = [
+        (max(0, min(0xFFFFFFFF, ts + offset_ms)), idx, text)
+        for ts, idx, text in entries
+    ]
+    adjusted.sort(key=lambda item: (item[0], item[1]))
+    return [(text, ts) for ts, _, text in adjusted]
+
+
+def _normalize_match_text(raw: str) -> str:
+    chars: list[str] = []
+    last_space = True
+    for ch in raw:
+        if ch.isalnum():
+            chars.append(ch.lower())
+            last_space = False
+        elif not last_space:
+            chars.append(" ")
+            last_space = True
+    return "".join(chars).strip()
+
+
+def _primary_artist_norm(artist: str) -> str:
+    return _normalize_match_text(artist.split(",", 1)[0])
+
+
+def _lyrics_title_score(target: str, candidate: str) -> int | None:
+    if not target or not candidate:
+        return None
+    if target == candidate:
+        return 40
+    if candidate in target or target in candidate:
+        return 20
+    target_words = target.split()
+    cand_words = candidate.split()
+    if not target_words or not cand_words:
+        return None
+    overlap = sum(1 for w in target_words if w in cand_words)
+    ratio = overlap / float(max(len(target_words), len(cand_words)))
+    if overlap >= 2 and ratio >= 0.6:
+        return 15
+    return None
+
+
+def _lyrics_artist_matches(target_primary: str, target_full: str, candidate: str) -> bool:
+    if not candidate or (not target_primary and not target_full):
+        return False
+    cand_primary = _primary_artist_norm(candidate)
+    if target_primary and (target_primary in candidate or (cand_primary and cand_primary in target_primary)):
+        return True
+    return bool(target_full and (target_full in candidate or candidate in target_full))
+
+
+def _lrclib_item_to_lyrics(item: object) -> dict[str, object] | None:
+    if not isinstance(item, dict):
+        return None
+    synced_raw = item.get("syncedLyrics")
+    plain_raw = item.get("plainLyrics")
+    synced_lrc = synced_raw.strip() if isinstance(synced_raw, str) and synced_raw.strip() else None
+    plain_text = plain_raw.strip() if isinstance(plain_raw, str) and plain_raw.strip() else None
+    synced_lines = _parse_lrc_lines(synced_lrc) if synced_lrc else []
+    if synced_lrc is None and plain_text is None:
+        return None
+    return {
+        "syncedLrc": synced_lrc,
+        "plainText": plain_text,
+        "syncedLines": synced_lines,
+    }
+
+
+def _pick_best_lrclib_match(
+    artist: str,
+    title: str,
+    duration_sec: float | None,
+    candidates: list[dict[str, object]],
+) -> dict[str, object] | None:
+    target_title = _normalize_match_text(title)
+    target_artist_full = _normalize_match_text(artist)
+    target_artist_primary = _primary_artist_norm(artist)
+    best_score: int | None = None
+    best_lyrics: dict[str, object] | None = None
+
+    for item in candidates:
+        lyrics = _lrclib_item_to_lyrics(item)
+        if lyrics is None:
+            continue
+        if item.get("instrumental") is True and not lyrics["syncedLines"] and not lyrics["plainText"]:
+            continue
+        cand_title = _normalize_match_text(str(item.get("trackName") or ""))
+        cand_artist = _normalize_match_text(str(item.get("artistName") or ""))
+        title_score = _lyrics_title_score(target_title, cand_title)
+        if title_score is None:
+            continue
+        cand_dur = _positive_float(item.get("duration"))
+        target_dur = _positive_float(duration_sec)
+        dur_delta: float | None = None
+        if target_dur is not None and cand_dur is not None:
+            dur_delta = abs(target_dur - cand_dur)
+            if dur_delta > _LYRICS_MAX_DURATION_DELTA_SEC:
+                continue
+        has_artist = _lyrics_artist_matches(target_artist_primary, target_artist_full, cand_artist)
+        exact_title_close_dur = title_score == 40 and dur_delta is not None and dur_delta <= 10.0
+        if not has_artist and not exact_title_close_dur:
+            continue
+
+        score = title_score
+        if lyrics["syncedLines"]:
+            score += 100
+        if has_artist:
+            score += 30
+        if dur_delta is not None:
+            if dur_delta <= 2.0:
+                score += 60
+            elif dur_delta <= 5.0:
+                score += 45
+            elif dur_delta <= 10.0:
+                score += 25
+            elif dur_delta <= 20.0:
+                score += 5
+        if best_score is None or score > best_score:
+            best_score = score
+            best_lyrics = lyrics
+
+    return best_lyrics
+
+
+def _lrclib_fetch_json(url: str, cancel_path: str | None) -> object:
+    if cancel_path and os.path.exists(cancel_path):
+        return None
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": _LRCLIB_USER_AGENT})
+        with urllib.request.urlopen(req, timeout=8) as response:
+            raw = response.read(_LRCLIB_MAX_BYTES + 1)
+        if len(raw) > _LRCLIB_MAX_BYTES:
+            return None
+        return json.loads(raw.decode("utf-8", errors="replace"))
+    except Exception:
+        return None
+
+
+def _lrclib_query_pair(
+    artist: str,
+    title: str,
+    album: str,
+    duration_sec: float | None,
+    cancel_path: str | None,
+) -> dict[str, object] | None:
+    if not title or (cancel_path and os.path.exists(cancel_path)):
+        return None
+    if artist:
+        params: dict[str, str] = {"artist_name": artist, "track_name": title}
+        if album.strip():
+            params["album_name"] = album.strip()
+        dur = _positive_float(duration_sec)
+        if dur is not None:
+            params["duration"] = str(int(round(dur)))
+        body = _lrclib_fetch_json(f"{_LRCLIB_GET_URL}?{urllib.parse.urlencode(params)}", cancel_path)
+        lyrics = _lrclib_item_to_lyrics(body)
+        if lyrics is not None and lyrics["syncedLines"]:
+            return lyrics
+
+        search_url = f"{_LRCLIB_SEARCH_URL}?{urllib.parse.urlencode({'artist_name': artist, 'track_name': title})}"
+        results = _lrclib_fetch_json(search_url, cancel_path)
+        if isinstance(results, list):
+            picked = _pick_best_lrclib_match(artist, title, duration_sec, results)
+            if picked is not None:
+                return picked
+
+    q = f"{artist} {title}".strip()
+    q_url = f"{_LRCLIB_SEARCH_URL}?{urllib.parse.urlencode({'q': q})}"
+    results = _lrclib_fetch_json(q_url, cancel_path)
+    if isinstance(results, list):
+        return _pick_best_lrclib_match(artist, title, duration_sec, results)
+    return None
+
+
+def _fetch_synced_lyrics(
+    artist: str,
+    title: str,
+    album: str,
+    duration_sec: float | None,
+    track_override: str | None,
+    cancel_path: str | None,
+) -> dict[str, object] | None:
+    if cancel_path and os.path.exists(cancel_path):
+        return None
+    dur = _positive_float(duration_sec)
+    if dur is not None and not (_LYRICS_MIN_DURATION_SEC <= dur <= _LYRICS_MAX_DURATION_SEC):
+        return None
+    primary = _clean_lyrics_query(artist, title, track_override)
+    found = _lrclib_query_pair(primary[0], primary[1], album, dur, cancel_path)
+    if found is not None:
+        return found
+    fallback = _fallback_lyrics_query(artist, title, primary)
+    if fallback is not None:
+        return _lrclib_query_pair(fallback[0], fallback[1], album, dur, cancel_path)
+    return None
+
+
+def _id3_syncsafe_decode(data: bytes) -> int:
+    return ((data[0] & 0x7F) << 21) | ((data[1] & 0x7F) << 14) | ((data[2] & 0x7F) << 7) | (data[3] & 0x7F)
+
+
+def _id3_syncsafe_encode(size: int) -> bytes:
+    return bytes([(size >> 21) & 0x7F, (size >> 14) & 0x7F, (size >> 7) & 0x7F, size & 0x7F])
+
+
+def _id3_utf16le_bom(text: str) -> bytes:
+    return b"\xff\xfe" + text.encode("utf-16-le")
+
+
+def _build_id3v23_frame(frame_id: bytes, payload: bytes) -> bytes:
+    return frame_id + struct.pack(">I", len(payload)) + b"\x00\x00" + payload
+
+
+def _build_uslt_frame(text: str) -> bytes:
+    payload = b"\x01xxx\xff\xfe\x00\x00" + _id3_utf16le_bom(text)
+    return _build_id3v23_frame(b"USLT", payload)
+
+
+def _build_sylt_frame(lines: list[tuple[str, int]]) -> bytes:
+    parts = [b"\x01xxx\x02\x01\xff\xfe\x00\x00"]
+    for text, ms in lines:
+        parts.append(_id3_utf16le_bom(text) + b"\x00\x00" + struct.pack(">I", ms))
+    return _build_id3v23_frame(b"SYLT", b"".join(parts))
+
+
+def _embed_id3v23_lyrics(mp3_path: pathlib.Path, lyrics: dict[str, object]) -> bool:
+    synced_lines = lyrics.get("syncedLines")
+    lines = synced_lines if isinstance(synced_lines, list) else []
+    synced_lrc = lyrics.get("syncedLrc")
+    plain_text = lyrics.get("plainText")
+    uslt_text = (
+        synced_lrc
+        if isinstance(synced_lrc, str) and synced_lrc
+        else (plain_text if isinstance(plain_text, str) and plain_text else None)
+    )
+    if not lines and not uslt_text:
+        return False
+
+    raw = mp3_path.read_bytes()
+    kept = bytearray()
+    audio_offset = 0
+    if len(raw) >= 10 and raw[:3] == b"ID3":
+        version = raw[3]
+        flags = raw[5]
+        if version != 3 or (flags & 0xC0) != 0:
+            return False
+        tag_size = _id3_syncsafe_decode(raw[6:10])
+        tag_end = 10 + tag_size
+        if tag_end > len(raw):
+            return False
+        existing = raw[10:tag_end]
+        pos = 0
+        while pos + 10 <= len(existing):
+            fid = existing[pos : pos + 4]
+            if fid[0] == 0:
+                break
+            fsize = struct.unpack(">I", existing[pos + 4 : pos + 8])[0]
+            frame_end = pos + 10 + fsize
+            if frame_end > len(existing):
+                break
+            if fid not in (b"SYLT", b"USLT"):
+                kept.extend(existing[pos:frame_end])
+            pos = frame_end
+        audio_offset = tag_end
+
+    if lines:
+        kept.extend(_build_sylt_frame(lines))
+    if uslt_text:
+        kept.extend(_build_uslt_frame(uslt_text))
+    if len(kept) > 0x0FFFFFFF:
+        return False
+
+    out = b"ID3\x03\x00\x00" + _id3_syncsafe_encode(len(kept)) + bytes(kept) + raw[audio_offset:]
+    tmp_path = mp3_path.with_name(mp3_path.name + ".lyrics.tmp")
+    try:
+        tmp_path.write_bytes(out)
+        os.replace(tmp_path, mp3_path)
+    except Exception:
+        if tmp_path.exists():
+            tmp_path.unlink()
+        raise
+    return True
+
+
 def _positive_float(value: object) -> float | None:
     if isinstance(value, bool):
         return None
@@ -1970,6 +2416,26 @@ def download(request: dict[str, object], progress_path: str, cancel_path: str) -
                     effective_album,
                     cancel_path=cancel_path,
                 )
+                if not os.path.exists(cancel_path) and _is_lyrics_eligible_url(url):
+                    try:
+                        lyrics_duration = (
+                            _positive_float(sp_override.get("durationSec"))
+                            if sp_override is not None
+                            else _positive_float(info.get("duration"))
+                        )
+                        track_override = None if sp_override is not None else nonempty_str(info.get("track"))
+                        lyrics = _fetch_synced_lyrics(
+                            artist,
+                            clean_title,
+                            effective_album,
+                            lyrics_duration,
+                            track_override,
+                            cancel_path,
+                        )
+                        if lyrics is not None:
+                            _embed_id3v23_lyrics(ready_path, lyrics)
+                    except Exception:
+                        pass
                 if source_path.is_file() and source_path.resolve() != ready_path.resolve():
                     source_path.unlink()
                 output = ready_path

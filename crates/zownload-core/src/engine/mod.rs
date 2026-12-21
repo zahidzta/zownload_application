@@ -15,6 +15,7 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use zip::ZipArchive;
 
 pub mod analysis;
+pub(crate) mod lyrics;
 pub mod process;
 pub mod queue;
 pub mod single;

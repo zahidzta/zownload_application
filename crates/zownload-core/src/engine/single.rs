@@ -73,6 +73,8 @@ struct Source {
     title: String,
     artist: String,
     album: Option<String>,
+    track: Option<String>,
+    duration_sec: Option<f64>,
     extension: String,
     bitrate: Option<f64>,
     heights: Vec<u32>,
@@ -192,7 +194,11 @@ struct RawSource {
     #[serde(default, deserialize_with = "deserialize_opt_string")]
     title: Option<String>,
     #[serde(default, deserialize_with = "deserialize_opt_string")]
+    track: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_string")]
     album: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_opt_f64")]
+    duration: Option<f64>,
     #[serde(default, deserialize_with = "deserialize_opt_string")]
     artist: Option<String>,
     #[serde(default, deserialize_with = "deserialize_opt_string")]
@@ -250,6 +256,8 @@ fn source_from_json_classified(bytes: &[u8], broken: &mut bool) -> Result<Source
         title: title.into(),
         artist: artist.into(),
         album: nonempty_str(&raw.album).map(str::to_owned),
+        track: nonempty_str(&raw.track).map(str::to_owned),
+        duration_sec: raw.duration.filter(|d| d.is_finite() && *d > 0.0),
         extension: nonempty_str(&raw.ext).unwrap_or("").into(),
         bitrate: raw.abr.or(raw.tbr),
         heights,
@@ -1677,6 +1685,10 @@ fn run_media_classified(
                 source.title = sp.title;
                 source.artist = sp.artist;
                 source.album = sp.album;
+                source.track = None;
+                if sp.duration_sec > 0 {
+                    source.duration_sec = Some(sp.duration_sec as f64);
+                }
                 spotify_cover = sp
                     .thumbnail
                     .as_deref()
@@ -1743,6 +1755,20 @@ fn run_media_classified(
                 if !result.status.success() {
                     return Err(download_failure(&result.stderr, result.status.code()));
                 }
+                if !cancel.load(Ordering::SeqCst)
+                    && super::lyrics::is_lyrics_eligible_url(&request.url)
+                {
+                    if let Some(lyrics) = super::lyrics::fetch_synced_lyrics(
+                        &source.artist,
+                        &source.title,
+                        effective_album,
+                        source.duration_sec,
+                        source.track.as_deref(),
+                        cancel,
+                    ) {
+                        let _ = super::lyrics::embed_id3v23_lyrics(&output, &lyrics);
+                    }
+                }
                 output
             }
             (Format::Mp4, _) => {
@@ -1794,6 +1820,20 @@ fn run_media_classified(
                 }
                 if !result.status.success() {
                     return Err(download_failure(&result.stderr, result.status.code()));
+                }
+                if !cancel.load(Ordering::SeqCst)
+                    && super::lyrics::is_lyrics_eligible_url(&request.url)
+                {
+                    if let Some(lyrics) = super::lyrics::fetch_synced_lyrics(
+                        &source.artist,
+                        &source.title,
+                        effective_album,
+                        source.duration_sec,
+                        source.track.as_deref(),
+                        cancel,
+                    ) {
+                        let _ = super::lyrics::embed_id3v23_lyrics(&output, &lyrics);
+                    }
                 }
                 output
             }
@@ -1876,6 +1916,8 @@ mod tests {
             title: "a".into(),
             artist: "b".into(),
             album: None,
+            track: None,
+            duration_sec: None,
             extension: "mp4".into(),
             bitrate: None,
             heights: vec![360, 720],
@@ -1995,6 +2037,8 @@ mod tests {
             title: "title".into(),
             artist: "artist".into(),
             album: None,
+            track: None,
+            duration_sec: None,
             extension: "mp3".into(),
             bitrate: Some(128.0),
             heights: vec![],
@@ -2068,6 +2112,8 @@ mod tests {
             title: "Track".into(),
             artist: "Artist".into(),
             album: None,
+            track: None,
+            duration_sec: None,
             extension: "wav".into(),
             bitrate: None,
             heights: vec![240, 720],
@@ -2480,6 +2526,8 @@ fn main() {
             title: "title".into(),
             artist: "artist".into(),
             album: None,
+            track: None,
+            duration_sec: None,
             extension: "webm".into(),
             bitrate: None,
             heights: vec![],
@@ -2531,6 +2579,8 @@ fn main() {
             title: "TikTok Title".into(),
             artist: "Creator".into(),
             album: None,
+            track: None,
+            duration_sec: None,
             extension: "mp4".into(),
             bitrate: None,
             heights: vec![1024],
